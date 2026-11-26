@@ -22,6 +22,8 @@ github.com/oneo-me/onevra v0.0.0-20261107095720-3af36d2c8d0b h1:XLA651ujipkWZ7xM
 github.com/oneo-me/onevra v0.0.0-20261107095720-3af36d2c8d0b/go.mod h1:caOsB1TByy+pW8R9/lKqHS5VNe54Ai2M65vW8dKqoJc=
 github.com/oneo-me/onevra/source v0.2026.18 h1:XayEPjX17ytyMoBJDQs1MyfSIuzE+jCaaeDEhS9l4ZM=
 github.com/oneo-me/onevra/source v0.2026.18/go.mod h1:/+3SV9M2gM5Gq4ljua6afXcp+s4+3Lk/5wWSOg/qSAA=
+github.com/oneo-me/onevra/source v0.2026.19 h1:d9c5ZctKIZm3EN8/K4PnLsLA49Sg7H9LABE1U4k3WJ4=
+github.com/oneo-me/onevra/source v0.2026.19/go.mod h1:0BkJjs1GGv61oMOzRfTyD1PCKcXwZnoy4pu6KPoOidY=
 github.com/pelletier/go-toml/v2 v2.4.3 h1:GTRvJQutkOSftxIFD5xw9aepkYNuPWmVJpffdDPYVpY=
 github.com/pelletier/go-toml/v2 v2.4.3/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=
 github.com/tursodatabase/turso-go-platform-libs v0.8.4 h1:pRMoTqvPU9a/ryf1+CcrNv/aB6BHABylN4GiOUf1nBI=
@@ -30,6 +32,8 @@ golang.org/x/image v0.46.0 h1:b1+oYj0Jbp6K5MDT4i4/eZpYlk3V8SJhhDKh6LBHAyQ=
 golang.org/x/image v0.46.0/go.mod h1:3B3W05VGVQyuXucLINLjXKrqISASfi4Xj+iCVkLMwew=
 golang.org/x/image v0.47.0 h1:za/8gVz++PPZqmZJBNSISICN5Rrj5zixP/8K++fgmqo=
 golang.org/x/image v0.47.0/go.mod h1:IkN5o4A7vq55vXN8FWjjnhg9Rs2GOtffqsSi9mWAKYE=
+golang.org/x/image v0.48.0 h1:1AvuPcuoOTJpA7s4VZ5umrb90T3So0rkB/bSGmxkxik=
+golang.org/x/image v0.48.0/go.mod h1:mmtg64iqJKGqEgy+r13dfybl85tmxUd2lMnmaiSdWYY=
 golang.org/x/net v0.59.0 h1:5zfYln+w5XCxwrnMMJPufRgNoXEaGxl0wo5GqPXyues=
 golang.org/x/net v0.59.0/go.mod h1:2DA/G1UfVbCpQPeWTmMPGY7Cs2PkBkwu743bVX5PIVg=
 golang.org/x/net v0.62.0 h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=
