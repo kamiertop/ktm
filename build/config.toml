@@ -1,0 +1,8 @@
+close_to_tray = true
+rescan_on_startup = false
+auto_check_update = false
+music_dirs = []
+volume = 0.5
+theme = "auto"
+accent = "blue"
+light_style = "standard"
