@@ -71,7 +71,7 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
 
-	if err := toml.Unmarshal(data, cfg); err != nil {
+	if err = toml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
@@ -102,7 +102,7 @@ func (c *Config) Save() error {
 
 // SafeWrite 先写入同目录下的临时文件，再通过 rename 原子替换目标文件，
 // 避免写入过程中崩溃导致 config.toml 损坏。
-func (c Config) SafeWrite(path string) error {
+func (c *Config) SafeWrite(path string) error {
 	data, err := toml.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
