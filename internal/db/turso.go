@@ -11,15 +11,25 @@ import (
 
 const driverName = "turso"
 
-func OpenDB() (*sqlx.DB, error) {
+type DB struct {
+	*sqlx.DB
+}
+
+// OpenDB 打开数据库连接
+func OpenDB() (*DB, error) {
 	exeDir, err := utils.GetExeDir()
 	if err != nil {
 		return nil, err
 	}
 
-	return sqlx.Open(driverName, filepath.Join(exeDir, "turso-ktm.db"))
+	db, err := sqlx.Open(driverName, filepath.Join(exeDir, "turso-ktm.db"))
+	if err != nil {
+		return nil, err
+	}
+
+	return &DB{DB: db}, nil
 }
 
-func CloseDB(db *sqlx.DB) error {
-	return db.Close()
+func (db *DB) Close() error {
+	return db.DB.Close()
 }
