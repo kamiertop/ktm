@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -12,7 +13,7 @@ import (
 const playerBarHeight = 76
 
 // playerBar 底部播放栏：当前曲目、播放控制、音量。
-// 播放核心尚未接入，先搭好结构与交互占位。
+
 func (a *App) playerBar(c *ui.Context) {
 	t := c.Theme()
 
@@ -60,8 +61,24 @@ func (a *App) playerTrackInfo(c *ui.Context) {
 				MinWidth(0).
 				Gap(2).
 				Children(func() {
-					ui.Text(c, "未在播放").FontSize(12.5).FontWeight(600).SingleLine()
-					ui.Text(c, "播放功能即将到来").FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+					title := "未在播放"
+					if a.track != "" {
+						title = filepath.Base(a.track)
+					}
+					ui.Text(c, title).FontSize(12.5).FontWeight(600).SingleLine()
+					status := "打开本地音乐"
+					if a.session != nil {
+						status = "正在打开"
+						if a.ready {
+							status = "正在播放"
+						}
+						if a.paused {
+							status = "已暂停"
+						}
+					} else if a.track != "" {
+						status = "点击播放"
+					}
+					ui.Text(c, status).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 				})
 		})
 }
@@ -73,9 +90,12 @@ func (a *App) playerControls(c *ui.Context) {
 		Center().
 		Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				a.playerButton(c, "prev", lucide.SkipBack, 16, "上一首", false)
-				a.playerButton(c, "play", lucide.Play, 20, "播放", true)
-				a.playerButton(c, "next", lucide.SkipForward, 16, "下一首", false)
+				a.playerButton(c, "open-file", lucide.FolderOpen, 16, "打开音乐文件", false, a.openSong)
+				icon, label := lucide.Play, "播放"
+				if a.ready && !a.paused {
+					icon, label = lucide.Pause, "暂停"
+				}
+				a.playerButton(c, "play", icon, 20, label, true, a.togglePlayback)
 			})
 		})
 }
@@ -91,17 +111,16 @@ func (a *App) playerVolume(c *ui.Context) {
 		AlignItems(ui.Center).
 		Children(func() {
 			components.Icon(c, lucide.Volume2).Size(15, 15).TextColor(t.TextMuted)
-			vol := float64(a.cfg.Volume)
+			vol := float64(a.volume)
 			s := ui.Slider(c.Key("bar-volume"), &vol, 0, 1).Width(120)
 			if s.Changed() {
-				a.cfg.Volume = float32(vol)
-				a.saveCfg()
+				a.setVolume(float32(vol))
 			}
 		})
 }
 
 // playerButton 播放控制图标按钮；primary 为播放键（强调色填充）。
-func (a *App) playerButton(c *ui.Context, key string, icon func() *ui.SVG, size float32, label string, primary bool) {
+func (a *App) playerButton(c *ui.Context, key string, icon func() *ui.SVG, size float32, label string, primary bool, action func()) {
 	t := c.Theme()
 
 	dim := size + 20
@@ -113,6 +132,7 @@ func (a *App) playerButton(c *ui.Context, key string, icon func() *ui.SVG, size 
 		Size(dim, dim).
 		Radius(dim / 2).
 		Center().
+		Disabled(a.opening).
 		FocusRing(false).
 		Label(label)
 
@@ -128,7 +148,16 @@ func (a *App) playerButton(c *ui.Context, key string, icon func() *ui.SVG, size 
 		components.Icon(c, icon).Size(size, size).TextColor(color)
 	})
 
-	b.OnClick(func() {
-		a.notify("播放功能开发中")
-	})
+	b.OnClick(action)
+}
+
+func (a *App) setVolume(volume float32) {
+	a.volume = volume
+	if a.session != nil {
+		a.session.Volume(volume)
+	}
+	if a.cfg.RememberVolume {
+		a.cfg.Volume = volume
+		a.saveCfg()
+	}
 }

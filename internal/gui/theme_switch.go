@@ -175,18 +175,16 @@ func (a *App) themeMenuItem(c *ui.Context, it themeItem) ui.Element {
 	return row
 }
 
-// choiceControl 设置页里的选项下拉：选中后应用主题。disabled 时不可操作。
-func (a *App) choiceControl(c *ui.Context, key string, options choices, value *string, disabled bool) {
+// choiceControl 返回当前选择是否改变。
+func choiceControl(c *ui.Context, key string, options choices, value *string, disabled bool) bool {
 	selected := options.find(*value).label
 	if ui.Select(c.Key(key), &selected, options.labels()).Width(150).Disabled(disabled).Changed() {
-		*value = func() string {
-			for _, o := range options {
-				if o.label == selected {
-					return o.value
-				}
+		for _, o := range options {
+			if o.label == selected && *value != o.value {
+				*value = o.value
+				return true
 			}
-			return options[0].value
-		}()
-		a.applyThemeAsync()
+		}
 	}
+	return false
 }

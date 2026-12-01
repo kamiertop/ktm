@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -15,6 +18,16 @@ import (
 const FileName = "config.toml"
 
 type Config struct {
+	RememberTrack  bool   `toml:"remember_track"`
+	LastTrack      string `toml:"last_track,omitempty"`
+	OutputDevice   string `toml:"output_device"`
+	StartPage      string `toml:"start_page"`
+	ScanSubdirs    bool   `toml:"scan_subdirs"`
+	ScanHidden     bool   `toml:"scan_hidden"`
+	PlayMode       string `toml:"play_mode"`
+	RememberVolume bool   `toml:"remember_volume"`
+	// StartupVolume 在关闭音量记忆时使用，Volume 保存上次音量。
+	StartupVolume float32 `toml:"startup_volume"`
 	// CloseToTray 关闭窗口时是否最小化到托盘
 	CloseToTray bool `toml:"close_to_tray"`
 	// ReScanOnStartup 是否在启动时重新扫描音乐目录
@@ -36,12 +49,18 @@ type Config struct {
 // Default 返回默认配置。
 func Default() *Config {
 	return &Config{
-		CloseToTray: true,
-		Volume:      0.5,
-		Theme:       "auto",
-		Accent:      "blue",
-		LightStyle:  "standard",
-		MusicDirs:   []string{},
+		RememberTrack: true, OutputDevice: "auto",
+		StartPage:      "/home",
+		ScanSubdirs:    true,
+		PlayMode:       "sequence",
+		RememberVolume: true,
+		StartupVolume:  0.5,
+		CloseToTray:    true,
+		Volume:         0.5,
+		Theme:          "auto",
+		Accent:         "blue",
+		LightStyle:     "standard",
+		MusicDirs:      []string{},
 	}
 }
 
@@ -56,13 +75,16 @@ func Path() (string, error) {
 
 // Load 读取配置；文件不存在时返回默认值，不报错。
 func Load() (*Config, error) {
-	cfg := Default()
-
 	path, err := Path()
 	if err != nil {
 		return nil, err
 	}
 
+	return loadFile(path)
+}
+
+func loadFile(path string) (*Config, error) {
+	cfg := Default()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -75,20 +97,51 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
-	// 规范化，避免手写配置文件时出现空值
-	if cfg.Theme == "" {
-		cfg.Theme = "auto"
+	if !cfg.RememberTrack {
+		cfg.LastTrack = ""
 	}
+	// Legacy mpv IDs for the desktop audio servers contain the native sink name.
+	switch {
+	case strings.HasPrefix(cfg.OutputDevice, "pulse/"), strings.HasPrefix(cfg.OutputDevice, "pipewire/"), strings.HasPrefix(cfg.OutputDevice, "wasapi/"):
+		_, id, _ := strings.Cut(cfg.OutputDevice, "/")
+		cfg.OutputDevice = "native/" + id
+	case !strings.HasPrefix(cfg.OutputDevice, "native/"):
+		cfg.OutputDevice = "auto"
+	}
+	cfg.StartPage = validChoice(cfg.StartPage, "/home", "/songs", "/favorites", "/albums", "/artists", "/playlists")
+	cfg.PlayMode = validChoice(cfg.PlayMode, "sequence", "repeat_all", "repeat_one", "shuffle")
+	cfg.Theme = validChoice(cfg.Theme, "auto", "light", "dark")
+	cfg.LightStyle = validChoice(cfg.LightStyle, "standard", "soft")
 	if cfg.Accent == "" {
 		cfg.Accent = "blue"
 	}
-	if cfg.LightStyle == "" {
-		cfg.LightStyle = "standard"
-	}
+	cfg.Volume = validVolume(cfg.Volume)
+	cfg.StartupVolume = validVolume(cfg.StartupVolume)
 	if cfg.MusicDirs == nil {
 		cfg.MusicDirs = []string{}
 	}
 	return cfg, nil
+}
+
+func validChoice(value string, allowed ...string) string {
+	if slices.Contains(allowed, value) {
+		return value
+	}
+	return allowed[0]
+}
+
+func validVolume(v float32) float32 {
+	if math.IsNaN(float64(v)) {
+		return 0.5
+	}
+	return min(1, max(0, v))
+}
+
+func (c *Config) InitialVolume() float32 {
+	if c.RememberVolume {
+		return c.Volume
+	}
+	return c.StartupVolume
 }
 
 // Save 将配置写回文件。

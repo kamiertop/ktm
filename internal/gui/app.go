@@ -12,6 +12,7 @@ import (
 	"github.com/kamiertop/ktm/component"
 	"github.com/kamiertop/ktm/internal/config"
 	"github.com/kamiertop/ktm/internal/db"
+	"github.com/kamiertop/ktm/internal/sound"
 	"github.com/kamiertop/ktm/style"
 )
 
@@ -20,12 +21,20 @@ const appName = "KTM"
 // App 是应用的全部状态。所有字段只在主线程读写：
 // 视图直接访问，其他 goroutine 通过 post 提交修改。
 type App struct {
-	window   *mygo.Window
-	router   *ui.Router
-	tray     *mygo.Tray
-	cfg      *config.Config
-	db       *db.DB
-	settings string // 设置页当前选中的分类 ID
+	track                  string
+	session                *sound.Player
+	ready, paused, opening bool
+	devices                choices
+	deviceStatus           string
+	loadingDevices         bool
+	fallbackNotified       string // 已提示过「未连接、已回退」的输出 ID，空表示未回退
+	window                 *mygo.Window
+	router                 *ui.Router
+	tray                   *mygo.Tray
+	cfg                    *config.Config
+	db                     *db.DB
+	volume                 float32 // 当前会话的音量
+	settings               string  // 设置页当前选中的分类 ID
 
 	// quitting 为 true 表示正在真正退出（区别于最小化到托盘）
 	quitting bool
@@ -47,9 +56,10 @@ func Run() error {
 	defer func() { err = errors.Join(err, tursoDB.Close()) }()
 
 	a := &App{
-		cfg:      cfg,
+		cfg: cfg, track: cfg.LastTrack,
+		volume:   cfg.InitialVolume(),
 		db:       tursoDB,
-		router:   ui.NewRouter(routeHome),
+		router:   ui.NewRouter(cfg.StartPage),
 		settings: "general",
 	}
 	a.applyTheme()
@@ -83,6 +93,7 @@ func Run() error {
 		}
 	})
 
+	defer a.stopPlayback()
 	return mygo.App.Run()
 }
 
@@ -142,6 +153,7 @@ func (a *App) notify(msg string) {
 func (a *App) saveCfg() {
 	if err := a.cfg.Save(); err != nil {
 		slog.Error("save config failed", "error", err)
+		a.notify("设置保存失败，请检查配置目录的写入权限")
 	}
 }
 

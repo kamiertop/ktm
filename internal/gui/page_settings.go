@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/egoist/mygo"
@@ -47,6 +48,9 @@ func (a *App) pageSettings(c *ui.Context) {
 				for _, cat := range categories {
 					a.navButton(c, "settings-"+cat.id, cat.title, cat.icon, a.settings == cat.id, func() {
 						a.settings = cat.id
+						if cat.id == "playback" {
+							a.refreshDevices()
+						}
 					})
 				}
 			})
@@ -136,12 +140,21 @@ func (a *App) settingsGeneral(c *ui.Context) {
 		settingsStackedRow(c, "主题色", "强调色，用于按钮、选中项和焦点环", a.accentControl)
 	})
 	settingsGroup(c, "行为", func() {
+		settingsRow(c, "启动页面", "打开播放器时显示的页面", func(c *ui.Context) {
+			var pages choices
+			for _, item := range navItems {
+				pages = append(pages, choice{item.path, item.label, item.icon})
+			}
+			if choiceControl(c, "start-page", pages, &a.cfg.StartPage, false) {
+				a.saveCfg()
+			}
+		})
 		settingsRow(c, "关闭时最小化到托盘", "点击窗口关闭按钮时隐藏到系统托盘，而不是退出", func(c *ui.Context) {
 			if ui.Switch(c.Key("close-to-tray"), &a.cfg.CloseToTray).Changed() {
 				a.saveCfg()
 			}
 		})
-		settingsRow(c, "自动检查更新", "启动时检查新版本", func(c *ui.Context) {
+		settingsRow(c, "自动检查更新", "更新器接入后，启动时检查新版本", func(c *ui.Context) {
 			if ui.Switch(c.Key("auto-update"), &a.cfg.AutoCheckUpdate).Changed() {
 				a.saveCfg()
 			}
@@ -154,20 +167,80 @@ func (a *App) settingsGeneral(c *ui.Context) {
 func (a *App) settingsLibrary(c *ui.Context) {
 	settingsGroup(c, "扫描目录", func() {
 		settingsStackedRow(c, "音乐目录", "扫描这些目录中的音频文件", a.musicDirsControl)
-		settingsRow(c, "启动时重新扫描", "每次启动自动扫描音乐目录", func(c *ui.Context) {
+		settingsRow(c, "包含子目录", "扫描器接入后，同时查找子目录中的歌曲", func(c *ui.Context) {
+			if ui.Switch(c.Key("scan-subdirs"), &a.cfg.ScanSubdirs).Changed() {
+				a.saveCfg()
+			}
+		})
+		settingsRow(c, "包含隐藏文件", "扫描隐藏的音频文件和隐藏目录", func(c *ui.Context) {
+			if ui.Switch(c.Key("scan-hidden"), &a.cfg.ScanHidden).Changed() {
+				a.saveCfg()
+			}
+		})
+		settingsRow(c, "启动时重新扫描", "扫描器接入后，每次启动自动扫描音乐目录", func(c *ui.Context) {
 			if ui.Switch(c.Key("rescan-startup"), &a.cfg.ReScanOnStartup).Changed() {
 				a.saveCfg()
 			}
 		})
-		settingsRow(c, "扫描曲库", "立即扫描全部音乐目录", a.rescanNowControl)
+		settingsRow(c, "扫描曲库", "曲库扫描器开发中，扫描偏好可提前设置", nil)
 	})
 }
 
 // ---------- 播放 ----------
 
 func (a *App) settingsPlayback(c *ui.Context) {
+	settingsGroup(c, "播放队列", func() {
+		settingsRow(c, "记住上次播放的音乐", "下次启动时在播放栏显示上次的曲目，点击后从头播放", func(c *ui.Context) {
+			if ui.Switch(c.Key("remember-track"), &a.cfg.RememberTrack).Changed() {
+				a.cfg.LastTrack = ""
+				if a.cfg.RememberTrack {
+					a.cfg.LastTrack = a.track
+				}
+				a.saveCfg()
+			}
+		})
+		settingsRow(c, "播放顺序", "曲库队列接入后使用的默认顺序", func(c *ui.Context) {
+			modes := choices{{"sequence", "顺序播放", nil}, {"repeat_all", "列表循环", nil}, {"repeat_one", "单曲循环", nil}, {"shuffle", "随机播放", nil}}
+			if choiceControl(c, "play-mode", modes, &a.cfg.PlayMode, false) {
+				a.saveCfg()
+			}
+		})
+	})
+	settingsGroup(c, "音频输出", func() {
+		settingsStackedRow(c, "输出设备", "选择当前播放器使用的耳机、音箱或声卡", func(c *ui.Context) {
+			a.outputDeviceControl(c)
+			label := "刷新设备"
+			if a.loadingDevices {
+				label = "正在读取设备…"
+			}
+			if components.Button(c, label, components.ButtonSecondary).Disabled(a.loadingDevices).Clicked() {
+				a.refreshDevices()
+			}
+			if status := a.outputStatus(); status != "" {
+				ui.Text(c, status).FontSize(12.5)
+			}
+		})
+	})
 	settingsGroup(c, "音量", func() {
-		settingsStackedRow(c, "默认音量", "播放器启动时的音量", a.volumeControl)
+		settingsStackedRow(c, "当前音量", "与底部播放栏同步", func(c *ui.Context) {
+			volumeControl(c, "current-volume", a.volume, a.setVolume)
+		})
+		settingsRow(c, "记住音量", "下次启动时恢复上次使用的音量", func(c *ui.Context) {
+			if ui.Switch(c.Key("remember-volume"), &a.cfg.RememberVolume).Changed() {
+				if a.cfg.RememberVolume {
+					a.cfg.Volume = a.volume
+				}
+				a.saveCfg()
+			}
+		})
+		if !a.cfg.RememberVolume {
+			settingsStackedRow(c, "启动音量", "从下次启动起使用", func(c *ui.Context) {
+				volumeControl(c, "startup-volume", a.cfg.StartupVolume, func(v float32) {
+					a.cfg.StartupVolume = v
+					a.saveCfg()
+				})
+			})
+		}
 	})
 }
 
@@ -195,12 +268,16 @@ func (a *App) settingsAbout(c *ui.Context) {
 
 // themeControl 明暗模式选择。
 func (a *App) themeControl(c *ui.Context) {
-	a.choiceControl(c, "theme", modeOptions, &a.cfg.Theme, false)
+	if choiceControl(c, "theme", modeOptions, &a.cfg.Theme, false) {
+		a.applyThemeAsync()
+	}
 }
 
 // lightStyleControl 浅色风格选择；深色模式下风格无意义，禁用。
 func (a *App) lightStyleControl(c *ui.Context) {
-	a.choiceControl(c, "light-style", lightStyleOptions, &a.cfg.LightStyle, a.cfg.Theme == "dark")
+	if choiceControl(c, "light-style", lightStyleOptions, &a.cfg.LightStyle, a.cfg.Theme == "dark") {
+		a.applyThemeAsync()
+	}
 }
 
 // accentSwatch 色块的直径。
@@ -322,26 +399,15 @@ func (a *App) iconButton(c *ui.Context, key string, icon func() *ui.SVG, label s
 	return b.OnClick(action)
 }
 
-// rescanNowControl 立即扫描按钮（扫描功能下一阶段接入）。
-func (a *App) rescanNowControl(c *ui.Context) {
-	scan := components.Button(c, "立即扫描", components.ButtonPrimary)
-	if scan.Clicked() {
-		if len(a.cfg.MusicDirs) == 0 {
-			a.notify("请先添加音乐目录")
-			return
+// volumeControl 使用百分比展示并编辑音量。
+func volumeControl(c *ui.Context, key string, volume float32, change func(float32)) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		vol := float64(volume)
+		if ui.Slider(c.Key(key), &vol, 0, 1).Grow(1).MaxWidth(360).Changed() {
+			change(float32(vol))
 		}
-		a.notify("扫描功能即将接入")
-	}
-}
-
-// volumeControl 音量滑条。
-func (a *App) volumeControl(c *ui.Context) {
-	vol := float64(a.cfg.Volume)
-	s := ui.Slider(c.Key("volume"), &vol, 0, 1).FillWidth().MaxWidth(360)
-	if s.Changed() {
-		a.cfg.Volume = float32(vol)
-		a.saveCfg()
-	}
+		ui.Text(c, fmt.Sprintf("%.0f%%", vol*100)).Width(42)
+	})
 }
 
 // addMusicDir 通过系统对话框选择目录并加入配置。
@@ -367,8 +433,8 @@ func (a *App) addMusicDir() {
 				added++
 			}
 			if added > 0 {
-				a.saveCfg()
 				a.notify("已添加音乐目录")
+				a.saveCfg()
 			} else {
 				a.notify("目录已在列表中")
 			}
@@ -386,4 +452,23 @@ func (a *App) removeMusicDir(dir string) {
 	}
 	a.cfg.MusicDirs = dirs
 	a.saveCfg()
+}
+
+func (a *App) outputDeviceControl(c *ui.Context) {
+	opts := a.devices
+	if len(opts) == 0 {
+		opts = choices{{systemOutput, systemOutputLabel, nil}}
+	}
+	if opts.find(a.cfg.OutputDevice).value != a.cfg.OutputDevice {
+		opts = append(opts, choice{a.cfg.OutputDevice, offlineOutputLabel, nil})
+	}
+	selected := opts.find(a.cfg.OutputDevice).label
+	if ui.Select(c.Key("output-device"), &selected, opts.labels()).FillWidth().Disabled(a.opening || (a.session != nil && !a.ready)).Changed() {
+		for _, opt := range opts {
+			if opt.label == selected {
+				a.selectOutput(opt.value)
+				break
+			}
+		}
+	}
 }

@@ -25,5 +25,17 @@ func GetExeDir() (string, error) {
 		return "", err
 	}
 
-	return filepath.Dir(exe), nil
+	dir := filepath.Dir(exe)
+	// Linux packages install the executable in a root-owned directory.
+	if dir == "/opt/ktm" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(base, "ktm")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
 }
