@@ -1,8 +1,6 @@
 package assets
 
-import (
-	_ "embed"
-)
+import "embed"
 
 var (
 	//go:embed icon.png
@@ -10,4 +8,7 @@ var (
 
 	//go:embed tray.png
 	TrayIconSVG []byte
+
+	//go:embed covers/*.jpg
+	HomeCovers embed.FS
 )

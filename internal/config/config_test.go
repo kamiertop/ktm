@@ -26,6 +26,7 @@ func TestLegacyVolumeAndPreferencesRoundTrip(t *testing.T) {
 	cfg.StartPage = "/songs"
 	cfg.PlayMode = "shuffle"
 	cfg.LastTrack = "/music/track.flac"
+	cfg.LastTrackTitle, cfg.LastTrackArtist = "曲名", "歌手"
 	cfg.OutputDevice = "native/headphones"
 	if err := cfg.SafeWrite(path); err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func TestDisabledTrackMemoryIgnoresSavedPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	cfg := Default()
 	cfg.LastTrack = "/music/old.wav"
+	cfg.LastTrackTitle, cfg.LastTrackArtist = "旧曲名", "旧歌手"
 	cfg.RememberTrack = false
 	if err := cfg.SafeWrite(path); err != nil {
 		t.Fatal(err)
@@ -51,7 +53,7 @@ func TestDisabledTrackMemoryIgnoresSavedPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.LastTrack != "" {
+	if got.LastTrack != "" || got.LastTrackTitle != "" || got.LastTrackArtist != "" {
 		t.Fatal("restored a track with memory disabled")
 	}
 }

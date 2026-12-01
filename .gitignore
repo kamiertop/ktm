@@ -16,3 +16,5 @@ tmp
 # 运行时数据（默认配置模板见 build/config.toml）
 /config.toml
 /turso-ktm.db
+/turso-ktm.db-wal
+/turso-ktm.db-shm

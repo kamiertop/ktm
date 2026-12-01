@@ -1,9 +1,11 @@
 package gui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -21,20 +23,47 @@ const appName = "KTM"
 // App 是应用的全部状态。所有字段只在主线程读写：
 // 视图直接访问，其他 goroutine 通过 post 提交修改。
 type App struct {
-	track                  string
-	session                *sound.Player
-	ready, paused, opening bool
-	devices                choices
-	deviceStatus           string
-	loadingDevices         bool
-	fallbackNotified       string // 已提示过「未连接、已回退」的输出 ID，空表示未回退
-	window                 *mygo.Window
-	router                 *ui.Router
-	tray                   *mygo.Tray
-	cfg                    *config.Config
-	db                     *db.DB
-	volume                 float32 // 当前会话的音量
-	settings               string  // 设置页当前选中的分类 ID
+	track                   string
+	trackTitle, trackArtist string
+	trackCover              *ui.Bitmap
+	position, duration      time.Duration
+	nextProgress            time.Time
+	modeBeforeRepeat        string
+	shuffledSongs           []string
+	upNext                  []string
+	session                 *sound.Player
+	sessionFinished         bool
+	transportBusy           bool
+	ready, paused, opening  bool
+	devices                 choices
+	deviceStatus            string
+	loadingDevices          bool
+	fallbackNotified        string // 已提示过「未连接、已回退」的输出 ID，空表示未回退
+	window                  *mygo.Window
+	router                  *ui.Router
+	tray                    *mygo.Tray
+	cfg                     *config.Config
+	db                      *db.DB
+	volume                  float32 // 当前会话的音量
+	settings                string  // 设置页当前选中的分类 ID
+	songs                   []string
+	songList                ui.ListState
+	songGrid                ui.GridState
+	songDetails             *songDetailsCache
+	favorites               map[string]bool
+	playlists               []db.Playlist
+	activePlaylist          int64
+	playlistDialog          bool
+	playlistName            string
+	playlistSong            string
+	playlistError           string
+	scanContext             context.Context
+	scanDone                chan struct{}
+	scanStatus              string
+	choosingMusicDirs       bool
+	homeTracks              []homeTrack
+	homeSlide               uint64
+	cancelHomeCovers        context.CancelFunc
 
 	// quitting 为 true 表示正在真正退出（区别于最小化到托盘）
 	quitting bool
@@ -44,7 +73,7 @@ type App struct {
 	themeOpen bool
 }
 
-func Run() error {
+func Run() (err error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("加载配置: %w", err)
@@ -54,14 +83,30 @@ func Run() error {
 		return fmt.Errorf("打开数据库: %w", err)
 	}
 	defer func() { err = errors.Join(err, tursoDB.Close()) }()
+	songs, err := tursoDB.Songs()
+	if err != nil {
+		return fmt.Errorf("读取曲库: %w", err)
+	}
+	favorites, playlists, err := tursoDB.Collections()
+	if err != nil {
+		return fmt.Errorf("读取收藏和歌单: %w", err)
+	}
+	scanContext, cancelScan := context.WithCancel(context.Background())
 
 	a := &App{
 		cfg: cfg, track: cfg.LastTrack,
-		volume:   cfg.InitialVolume(),
-		db:       tursoDB,
-		router:   ui.NewRouter(cfg.StartPage),
-		settings: "general",
+		trackTitle:  cfg.LastTrackTitle,
+		trackArtist: cfg.LastTrackArtist,
+		volume:      cfg.InitialVolume(),
+		db:          tursoDB,
+		router:      ui.NewRouter(cfg.StartPage),
+		settings:    "general",
+		songs:       songs,
+		favorites:   favorites,
+		playlists:   playlists,
+		scanContext: scanContext,
 	}
+	a.refreshPlaybackQueue()
 	a.applyTheme()
 
 	mygo.App.WhenReady(func() {
@@ -83,17 +128,28 @@ func Run() error {
 		a.window.OnClose(a.onClose)
 
 		// GNOME(Wayland)依赖 .desktop 文件中的图标来显示窗口图标
-		if err = a.window.SetIcon(assets.AppIconPNG); err != nil {
+		if err := a.window.SetIcon(assets.AppIconPNG); err != nil {
 			slog.Error("set window icon failed", "error", err)
 		}
 		mygo.App.OnBeforeQuit(a.beforeQuit)
+		a.refreshHomeTracks(false)
+		a.loadPlayerCover(a.track)
 
-		if err = a.setTray(); err != nil {
+		if err := a.setTray(); err != nil {
 			slog.Error("create system tray failed", "error", err)
+		}
+		if a.cfg.ReScanOnStartup {
+			a.startLibraryScan()
 		}
 	})
 
-	defer a.stopPlayback()
+	defer func() {
+		cancelScan()
+		if a.scanDone != nil {
+			<-a.scanDone
+		}
+		a.stopPlayback()
+	}()
 	return mygo.App.Run()
 }
 
@@ -150,11 +206,13 @@ func (a *App) notify(msg string) {
 }
 
 // saveCfg 持久化配置并处理错误。
-func (a *App) saveCfg() {
+func (a *App) saveCfg() bool {
 	if err := a.cfg.Save(); err != nil {
 		slog.Error("save config failed", "error", err)
 		a.notify("设置保存失败，请检查配置目录的写入权限")
+		return false
 	}
+	return true
 }
 
 // quit 真正退出应用（托盘菜单使用；点窗口关闭按钮走托盘逻辑）。
@@ -243,6 +301,7 @@ func (a *App) view(c *ui.Context) {
 		c.Toast(a.toast)
 		a.toast = ""
 	}
+	a.playlistDialogView(c)
 }
 
 // route 根据路径分发页面。

@@ -270,11 +270,17 @@ func TestOutputProfile(t *testing.T) {
 	}
 }
 
-func TestSinkForAuto(t *testing.T) {
-	// "auto" passes through without touching the server; sink names are
-	// looked up, which the desktop test covers.
-	if got, err := sinkFor("auto"); err != nil || got != "auto" {
-		t.Errorf("sinkFor(%q) = %q, %v", "auto", got, err)
+func TestSystemOutputUsesDefaultSink(t *testing.T) {
+	called := false
+	err := usePulseSink("auto", func(sink string) error {
+		called = true
+		if sink != "" {
+			t.Errorf("unexpected explicit sink %q", sink)
+		}
+		return nil
+	})
+	if err != nil || !called {
+		t.Fatalf("default sink callback called=%t, error=%v", called, err)
 	}
 }
 

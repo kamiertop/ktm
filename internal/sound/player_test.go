@@ -27,15 +27,123 @@ func TestDesktopDevices(t *testing.T) {
 }
 
 func TestPlaybackWithoutHardware(t *testing.T) {
-	if os.Getenv("KTM_TEST_GSTREAMER") == "" {
-		t.Skip("set KTM_TEST_GSTREAMER=1 to test GStreamer playback")
-	}
 	t.Run("WAV", func(t *testing.T) {
 		verifyPlayback(t, silentWave(t), "auto", true)
 	})
 	t.Run("MP3", func(t *testing.T) {
 		verifyPlayback(t, filepath.Join("testdata", "tone.mp3"), "auto", true)
 	})
+	t.Run("library duration", func(t *testing.T) {
+		if duration := TrackDuration(silentWave(t)); duration != 500*time.Millisecond {
+			t.Fatalf("duration = %s, want 500ms", duration)
+		}
+		if duration := TrackDuration(filepath.Join(t.TempDir(), "missing.mp3")); duration != 0 {
+			t.Fatalf("duration for a missing song = %s", duration)
+		}
+	})
+	t.Run("open at a paused position", func(t *testing.T) {
+		p, err := openAt(silentWave(t), "auto", 0, 150*time.Millisecond, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		if position, ok := p.Position(); !ok || position != 150*time.Millisecond {
+			t.Fatalf("position = %s, want 150ms while paused", position)
+		}
+		events := make(chan Event, 8)
+		p.Watch(func(e Event) { events <- e })
+		if !p.Pause(false) {
+			t.Fatal("could not resume prepared audio")
+		}
+		awaitPlayerEvent(t, events, Started)
+		if !p.Pause(true) {
+			t.Fatal("could not pause audio")
+		}
+		before, _ := p.Position()
+		time.Sleep(25 * time.Millisecond)
+		if after, _ := p.Position(); before != after {
+			t.Fatalf("paused position advanced from %s to %s", before, after)
+		}
+	})
+	t.Run("metadata", func(t *testing.T) {
+		path := silentWave(t)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := []byte("INFO")
+		for _, tag := range []struct{ key, value string }{{"INAM", "Track title"}, {"IART", "Track artist"}} {
+			info = append(info, tag.key...)
+			info = binary.LittleEndian.AppendUint32(info, uint32(len(tag.value)+1))
+			info = append(info, tag.value...)
+			info = append(info, make([]byte, 1+(len(tag.value)+1)%2)...)
+		}
+		chunk := binary.LittleEndian.AppendUint32([]byte("LIST"), uint32(len(info)))
+		chunk = append(chunk, info...)
+		data = append(append(append([]byte(nil), data[:36]...), chunk...), data[36:]...)
+		binary.LittleEndian.PutUint32(data[4:8], uint32(len(data)-8))
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := open(path, "auto", 0, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		tags := p.TakeTags()
+		if tags.Title != "Track title" || tags.Artist != "Track artist" {
+			t.Fatalf("tags = %+v", tags)
+		}
+	})
+}
+
+type stalledOutput struct {
+	silentOutput
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s stalledOutput) Write(_ []float32) error {
+	select {
+	case s.started <- struct{}{}:
+	default:
+	}
+	<-s.release
+	return nil
+}
+
+func TestProgressAndCloseStayResponsiveWhenOutputStalls(t *testing.T) {
+	d, err := openDecoder(silentWave(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := stalledOutput{
+		silentOutput: silentOutput{rate: d.SampleRate(), channels: d.Channels()},
+		started:      make(chan struct{}, 1), release: make(chan struct{}),
+	}
+	defer close(out.release)
+	p := &Player{done: make(chan struct{}), events: make(chan Event, 8)}
+	p.playback = newPCMPlayback(d, out, 0, p.emit)
+	if !p.Pause(false) {
+		t.Fatal("could not start stream")
+	}
+	select {
+	case <-out.started:
+	case <-time.After(time.Second):
+		t.Fatal("the audio write never started")
+	}
+	done := make(chan struct{})
+	go func() {
+		p.Position()
+		p.Volume(.25)
+		p.CloseAsync()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("progress, volume or close waited for the blocked device")
+	}
 }
 
 // A saved output that is no longer attached must not block playback: the
@@ -49,6 +157,13 @@ func testOfflineOutput(t *testing.T) {
 	if p.Device() != "" {
 		t.Fatalf("Device() = %q, want the system default", p.Device())
 	}
+	events := make(chan Event, 8)
+	p.Watch(func(e Event) { events <- e })
+	if !p.Pause(false) {
+		t.Fatal("cannot start playback on the fallback output")
+	}
+	awaitPlayerEvent(t, events, Started)
+	awaitPlayerEvent(t, events, Ended)
 }
 
 func verifyPlayback(t *testing.T, path, id string, fake bool) {
@@ -67,24 +182,43 @@ func verifyPlayback(t *testing.T, path, id string, fake bool) {
 	events := make(chan Event, 8)
 	p.Watch(func(e Event) { events <- e })
 	defer p.Close()
+	if p.Duration() <= 0 {
+		t.Fatal("duration is unavailable after preroll")
+	}
 	p.Volume(.2)
 	if !p.Seek(time.Millisecond*100) || !p.Pause(false) {
 		t.Fatal("cannot seek or start")
 	}
-	for _, want := range []Event{Started, Ended} {
+	awaitPlayerEvent(t, events, Started)
+	awaitPlayerEvent(t, events, Ended)
+	if fake {
+		if !p.Seek(0) {
+			t.Fatal("cannot restart the current stream at end of song")
+		}
+		awaitPlayerEvent(t, events, Ended)
+	}
+}
+
+func awaitPlayerEvent(t *testing.T, events <-chan Event, want Event) {
+	t.Helper()
+	timeout := time.After(3 * time.Second)
+	for {
 		select {
 		case got := <-events:
-			if got != want {
-				t.Fatalf("event %v, want %v", got, want)
+			if got == want {
+				return
 			}
-		case <-time.After(3 * time.Second):
-			t.Fatal("timeout")
+			if got == Failed {
+				t.Fatalf("playback failed waiting for event %v", want)
+			}
+		case <-timeout:
+			t.Fatalf("timeout waiting for event %v", want)
 		}
 	}
 }
 
 // silentWave writes half a second of 8 kHz mono silence, enough to drive a
-// pipeline through Started and Ended without being heard.
+// PCM stream through Started and Ended without being heard.
 func silentWave(t *testing.T) string {
 	t.Helper()
 	data := make([]byte, 44+8000)

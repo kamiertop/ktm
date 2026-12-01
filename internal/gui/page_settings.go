@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/icons/lucide"
@@ -166,8 +165,8 @@ func (a *App) settingsGeneral(c *ui.Context) {
 
 func (a *App) settingsLibrary(c *ui.Context) {
 	settingsGroup(c, "扫描目录", func() {
-		settingsStackedRow(c, "音乐目录", "扫描这些目录中的音频文件", a.musicDirsControl)
-		settingsRow(c, "包含子目录", "扫描器接入后，同时查找子目录中的歌曲", func(c *ui.Context) {
+		settingsStackedRow(c, "音乐目录", "添加目录后自动扫描", a.musicDirsControl)
+		settingsRow(c, "包含子目录", "同时查找子目录中的歌曲", func(c *ui.Context) {
 			if ui.Switch(c.Key("scan-subdirs"), &a.cfg.ScanSubdirs).Changed() {
 				a.saveCfg()
 			}
@@ -177,12 +176,16 @@ func (a *App) settingsLibrary(c *ui.Context) {
 				a.saveCfg()
 			}
 		})
-		settingsRow(c, "启动时重新扫描", "扫描器接入后，每次启动自动扫描音乐目录", func(c *ui.Context) {
+		settingsRow(c, "启动时重新扫描", "每次启动自动扫描音乐目录", func(c *ui.Context) {
 			if ui.Switch(c.Key("rescan-startup"), &a.cfg.ReScanOnStartup).Changed() {
 				a.saveCfg()
 			}
 		})
-		settingsRow(c, "扫描曲库", "曲库扫描器开发中，扫描偏好可提前设置", nil)
+		status := a.scanStatus
+		if status == "" {
+			status = "扫描后可在歌曲页查看结果"
+		}
+		settingsRow(c, "更新歌曲列表", status, a.scanLibraryButton)
 	})
 }
 
@@ -192,17 +195,19 @@ func (a *App) settingsPlayback(c *ui.Context) {
 	settingsGroup(c, "播放队列", func() {
 		settingsRow(c, "记住上次播放的音乐", "下次启动时在播放栏显示上次的曲目，点击后从头播放", func(c *ui.Context) {
 			if ui.Switch(c.Key("remember-track"), &a.cfg.RememberTrack).Changed() {
-				a.cfg.LastTrack = ""
+				a.cfg.LastTrack, a.cfg.LastTrackTitle, a.cfg.LastTrackArtist = "", "", ""
 				if a.cfg.RememberTrack {
 					a.cfg.LastTrack = a.track
+					a.cfg.LastTrackTitle, a.cfg.LastTrackArtist = a.trackTitle, a.trackArtist
 				}
 				a.saveCfg()
 			}
 		})
-		settingsRow(c, "播放顺序", "曲库队列接入后使用的默认顺序", func(c *ui.Context) {
+		settingsRow(c, "播放顺序", "选择曲库的播放方式", func(c *ui.Context) {
 			modes := choices{{"sequence", "顺序播放", nil}, {"repeat_all", "列表循环", nil}, {"repeat_one", "单曲循环", nil}, {"shuffle", "随机播放", nil}}
-			if choiceControl(c, "play-mode", modes, &a.cfg.PlayMode, false) {
-				a.saveCfg()
+			mode := a.cfg.PlayMode
+			if choiceControl(c, "play-mode", modes, &mode, false) {
+				a.setPlayMode(mode)
 			}
 		})
 	})
@@ -349,10 +354,7 @@ func (a *App) musicDirsControl(c *ui.Context) {
 			a.musicDirRow(c, dir)
 		}
 
-		add := components.Button(c, "添加目录", components.ButtonSecondary)
-		if add.Clicked() {
-			a.addMusicDir()
-		}
+		a.addMusicDirButton(c, "添加目录", components.ButtonSecondary)
 	})
 }
 
@@ -377,7 +379,7 @@ func (a *App) musicDirRow(c *ui.Context, dir string) {
 				FontSize(12.5)
 			a.iconButton(c, "remove-"+dir, lucide.Trash, "移除目录", func() {
 				a.removeMusicDir(dir)
-			})
+			}).Disabled(a.choosingMusicDirs || a.scanDone != nil)
 		})
 }
 
@@ -408,38 +410,6 @@ func volumeControl(c *ui.Context, key string, volume float32, change func(float3
 		}
 		ui.Text(c, fmt.Sprintf("%.0f%%", vol*100)).Width(42)
 	})
-}
-
-// addMusicDir 通过系统对话框选择目录并加入配置。
-// 对话框会阻塞等待用户操作，因此放在 goroutine 中运行。
-func (a *App) addMusicDir() {
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Title:     "选择音乐目录",
-			Directory: true,
-			Multiple:  true,
-			Parent:    a.window,
-		})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		a.post(func() {
-			added := 0
-			for _, p := range paths {
-				if p == "" || slices.Contains(a.cfg.MusicDirs, p) {
-					continue
-				}
-				a.cfg.MusicDirs = append(a.cfg.MusicDirs, p)
-				added++
-			}
-			if added > 0 {
-				a.notify("已添加音乐目录")
-				a.saveCfg()
-			} else {
-				a.notify("目录已在列表中")
-			}
-		})
-	}()
 }
 
 // removeMusicDir 从配置中移除目录。

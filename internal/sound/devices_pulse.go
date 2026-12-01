@@ -18,68 +18,89 @@ const (
 	pulsePortOutput      = 1 // PA_DIRECTION_OUTPUT
 )
 
-// pulseSinkFor returns the sink playing on device. Sinks are the unit the
-// GStreamer sink addresses, but a card port only has a sink while the card is
-// on a profile that drives it: HDMI cards expose one monitor at a time. The
-// card is then switched to that port's best profile, which is also what
-// desktop sound settings do, and the call waits for the resulting sink.
-func pulseSinkFor(device string) (string, error) {
-	if device == "auto" {
-		return device, nil
+// usePulseSink opens an output on the selected sink. When opening fails
+// after a port or profile change, restore the previous route.
+func usePulseSink(device string, open func(string) error) (err error) {
+	if device == "auto" || device == "" {
+		return open("")
 	}
 	client, err := pulseClient()
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer client.Close()
 	target, isPort := strings.CutPrefix(device, portPrefix)
 	if !isPort {
-		// pulsesink accepts any name and silently falls back to the default
-		// sink, so make sure the stored one still exists.
 		if err := client.RawRequest(&proto.LookupSink{SinkName: device}, nil); err != nil {
-			return "", errors.New("所选输出设备不可用")
+			return errors.New("所选输出设备不可用")
 		}
-		return device, nil
+		return open(device)
 	}
 	cardName, portName, _ := strings.Cut(target, "/")
 	cards, err := pulseCards(client)
 	if err != nil {
-		return "", err
+		return err
 	}
-	card := slices.IndexFunc(cards, func(c *proto.GetCardInfoReply) bool { return c.CardName == cardName })
-	if card < 0 {
-		return "", errors.New("所选输出设备不可用")
+	index := slices.IndexFunc(cards, func(c *proto.GetCardInfoReply) bool { return c.CardName == cardName })
+	if index < 0 {
+		return errors.New("所选输出设备不可用")
 	}
-	profile := outputProfile(cards[card], portName)
+	card := cards[index]
+	profile := outputProfile(card, portName)
 	if profile == "" {
-		return "", errors.New("所选输出设备不可用")
+		return errors.New("所选输出设备不可用")
 	}
-	if sinks, err := pulseSinks(client); err != nil {
-		return "", err
-	} else if sink := sinkWithPort(sinks, cards[card].CardIndex, portName); sink != nil {
-		// Sinks exist only for the active profile, so one carrying this port
-		// means the profile already drives it, whichever variant it is: a
-		// Bluetooth headset keeps the codec it negotiated. Analog cards share
-		// one sink between jacks, so the active port may still have to move.
-		return sink.SinkName, activatePort(client, sink, portName)
+	sinks, err := pulseSinks(client)
+	if err != nil {
+		return err
 	}
-	// The server addresses the card by index unless it is PA_INVALID_INDEX.
-	if err := client.RawRequest(&proto.SetCardProfile{CardIndex: proto.Undefined, CardName: cardName, ProfileName: profile}, nil); err != nil {
-		return "", fmt.Errorf("switch %s to %s: %w", cardName, profile, err)
-	}
-	// The sink appears once the server has reconfigured the card.
-	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		sinks, err := pulseSinks(client)
-		if err != nil {
-			return "", err
+	if sink := sinkWithPort(sinks, card.CardIndex, portName); sink != nil {
+		if err := activatePort(client, sink, portName); err != nil {
+			return err
 		}
-		if sink := sinkWithPort(sinks, cards[card].CardIndex, portName); sink != nil {
-			return sink.SinkName, activatePort(client, sink, portName)
+		if err := open(sink.SinkName); err != nil {
+			if sink.ActivePortName != "" && sink.ActivePortName != portName {
+				err = errors.Join(err, setSinkPort(client, sink.SinkName, sink.ActivePortName))
+			}
+			return err
+		}
+		return nil
+	}
+	if err := setCardProfile(client, cardName, profile); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, setCardProfile(client, cardName, card.ActiveProfileName))
+			for _, sink := range sinks {
+				if sink.CardIndex == card.CardIndex && sink.ActivePortName != "" {
+					err = errors.Join(err, setSinkPort(client, sink.SinkName, sink.ActivePortName))
+				}
+			}
+		}
+	}()
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		current, err := pulseSinks(client)
+		if err != nil {
+			return err
+		}
+		if sink := sinkWithPort(current, card.CardIndex, portName); sink != nil {
+			if err := activatePort(client, sink, portName); err != nil {
+				return err
+			}
+			return open(sink.SinkName)
 		}
 		if time.Now().After(deadline) {
-			return "", errors.New("所选输出设备不可用")
+			return errors.New("所选输出设备不可用")
 		}
 	}
+}
+
+func setCardProfile(client *pulse.Client, card, profile string) error {
+	if err := client.RawRequest(&proto.SetCardProfile{CardIndex: proto.Undefined, CardName: card, ProfileName: profile}, nil); err != nil {
+		return fmt.Errorf("switch %s to %s: %w", card, profile, err)
+	}
+	return nil
 }
 
 func pulseDevices() ([]Device, error) {
@@ -206,8 +227,12 @@ func activatePort(client *pulse.Client, sink *proto.GetSinkInfoReply, port strin
 	if sink.ActivePortName == port {
 		return nil
 	}
-	if err := client.RawRequest(&proto.SetSinkPort{SinkIndex: proto.Undefined, SinkName: sink.SinkName, Port: port}, nil); err != nil {
-		return fmt.Errorf("activate %s on %s: %w", port, sink.SinkName, err)
+	return setSinkPort(client, sink.SinkName, port)
+}
+
+func setSinkPort(client *pulse.Client, sink, port string) error {
+	if err := client.RawRequest(&proto.SetSinkPort{SinkIndex: proto.Undefined, SinkName: sink, Port: port}, nil); err != nil {
+		return fmt.Errorf("activate %s on %s: %w", port, sink, err)
 	}
 	return nil
 }

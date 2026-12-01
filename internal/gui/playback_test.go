@@ -38,7 +38,6 @@ func TestDeviceChoicesReserveExistingLabels(t *testing.T) {
 
 func TestPlaybackRequestsWhileOpening(t *testing.T) {
 	a := &App{cfg: config.Default(), opening: true}
-	a.openSong()
 	a.playSong("another.wav")
 	a.selectOutput("native/usb")
 	if !a.opening || a.cfg.OutputDevice != systemOutput {

@@ -6,17 +6,11 @@
     "webview": false,
     "depends": {
       "rpm": [
-        "gstreamer1",
-        "gstreamer1-plugins-base",
-        "gstreamer1-plugins-good",
-        "gstreamer1-plugin-libav"
+        "pulseaudio-libs",
+        "alsa-lib"
       ],
       "deb": [
-        "libgstreamer1.0-0",
-        "gstreamer1.0-plugins-base",
-        "gstreamer1.0-plugins-good",
-        "gstreamer1.0-pulseaudio",
-        "gstreamer1.0-libav"
+        "libpulse0"
       ]
     },
     "formats": [

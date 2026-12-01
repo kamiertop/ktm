@@ -3,10 +3,12 @@ package gui
 import (
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/kamiertop/ktm/internal/sound"
 )
 
@@ -16,30 +18,6 @@ const (
 	systemOutputLabel  = "跟随系统"
 	offlineOutputLabel = "已保存的设备（未连接）"
 )
-
-func (a *App) openSong() {
-	if a.opening || a.quitting {
-		return
-	}
-	a.opening = true
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.window, Title: "打开音乐文件",
-			Filters: []mygo.FileFilter{{Name: "音频文件", Extensions: []string{"mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "aiff", "wma"}}}})
-		a.post(func() {
-			a.opening = false
-			if a.quitting {
-				return
-			}
-			if err != nil {
-				a.notify("无法打开文件选择器")
-				return
-			}
-			if len(paths) > 0 {
-				a.playSong(paths[0])
-			}
-		})
-	}()
-}
 
 func (a *App) playSong(path string) {
 	a.openStream(path, a.cfg.OutputDevice, false)
@@ -64,26 +42,47 @@ func (a *App) openStream(path, device string, switching bool) {
 	a.opening = true
 	old := a.session
 	gain := a.volume
+	keepCover := a.track == path && a.trackCover != nil
 	// Read the old stream before the output changes underneath it: switching
 	// a card profile retires the old sink, and the server may then fail the
 	// old stream, which would make a later Position() read meaningless.
 	var pos time.Duration
 	paused := false
 	if switching && old != nil {
-		pos, paused = old.Position(), a.paused
+		pos, paused = a.position, a.paused
+		if current, ok := old.Position(); ok {
+			pos = current
+		}
 	}
 	id := strings.TrimPrefix(device, "native/")
 	go func() {
-		p, err := sound.Open(path, id, gain)
+		p, err := sound.OpenAt(path, id, gain, pos)
+		var tags sound.TrackTags
+		var cover *ui.Bitmap
+		if p != nil {
+			tags = p.TakeTags()
+			if !keepCover {
+				cover = loadCover(path, tags.Cover, 640)
+			}
+			tags.Cover = nil
+		}
 		a.post(func() {
 			a.opening = false
+			defer func() {
+				if a.sessionFinished {
+					a.stopPlayback()
+				}
+			}()
 			if a.quitting {
 				if p != nil {
-					p.Close()
+					p.CloseAsync()
 				}
 				return
 			}
 			if err != nil {
+				if !switching {
+					a.removeQueuedTrack(path)
+				}
 				a.notify(err.Error())
 				return
 			}
@@ -91,46 +90,209 @@ func (a *App) openStream(path, device string, switching bool) {
 			fallback := id != systemOutput && p.Device() == ""
 			// An explicit switch must land on the chosen output or fail loudly,
 			// keeping the current stream; a fresh play may fall back.
-			if switching && (fallback || !p.Seek(pos)) {
-				p.Close()
+			if switching && fallback {
+				p.CloseAsync()
 				a.notify("切换设备失败，请重试")
 				return
 			}
 			p.Volume(a.volume)
 			if !paused && !p.Pause(false) {
-				p.Close()
+				p.CloseAsync()
+				if !switching {
+					a.removeQueuedTrack(path)
+				}
 				a.notify("无法开始播放")
 				return
 			}
 			a.stopPlayback()
-			a.session, a.paused, a.ready = p, paused, paused
+			if !switching {
+				a.removeQueuedTrack(path)
+			}
+			a.session, a.paused, a.ready = p, paused, true
+			a.position, _ = p.Position()
+			a.duration = p.Duration()
+			if a.track != path || tags.Title != "" {
+				a.trackTitle = tags.Title
+			}
+			if a.track != path || tags.Artist != "" {
+				a.trackArtist = tags.Artist
+			}
+			if a.track != path || cover != nil {
+				a.trackCover = cover
+			}
+			a.track = path
+			a.rememberPlayerTrack()
 			if switching {
 				a.cfg.OutputDevice = device
 				a.saveCfg()
 			}
 			a.reportOutput(fallback, id)
 			p.Watch(func(e sound.Event) {
+				if e == sound.Started {
+					return
+				}
 				a.post(func() {
 					if a.session != p {
 						return
 					}
 					switch e {
-					case sound.Started:
-						a.track, a.ready = path, true
-						if a.cfg.RememberTrack && a.cfg.LastTrack != path {
-							a.cfg.LastTrack = path
-							a.saveCfg()
+					case sound.Ended:
+						a.finishPlayback()
+					case sound.Failed:
+						if a.opening {
+							a.sessionFinished = true
+							return
 						}
-					case sound.Ended, sound.Failed:
 						a.stopPlayback()
-						if e == sound.Failed {
-							a.notify("播放失败，请检查文件或输出设备")
-						}
+						a.notify("播放失败，请检查文件或输出设备")
 					}
 				})
 			})
 		})
 	}()
+}
+
+func (a *App) loadPlayerCover(path string) {
+	if path == "" {
+		return
+	}
+	go func() {
+		if cover := loadTrackCover(path); cover != nil {
+			a.post(func() {
+				if a.track == path && a.trackCover == nil {
+					a.trackCover = cover
+				}
+			})
+		}
+	}()
+}
+
+func (a *App) rememberPlayerTrack() {
+	if !a.cfg.RememberTrack || (a.cfg.LastTrack == a.track &&
+		a.cfg.LastTrackTitle == a.trackTitle && a.cfg.LastTrackArtist == a.trackArtist) {
+		return
+	}
+	a.cfg.LastTrack, a.cfg.LastTrackTitle, a.cfg.LastTrackArtist = a.track, a.trackTitle, a.trackArtist
+	a.saveCfg()
+}
+
+func (a *App) refreshPlaybackQueue() {
+	a.shuffledSongs = nil
+	if a.cfg.PlayMode != "shuffle" {
+		return
+	}
+	a.shuffledSongs = slices.Clone(a.songs)
+	rand.Shuffle(len(a.shuffledSongs), func(i, j int) {
+		a.shuffledSongs[i], a.shuffledSongs[j] = a.shuffledSongs[j], a.shuffledSongs[i]
+	})
+	// Switching modes keeps the current song as the start of the new order.
+	if index := slices.Index(a.shuffledSongs, a.track); index > 0 {
+		a.shuffledSongs[0], a.shuffledSongs[index] = a.shuffledSongs[index], a.shuffledSongs[0]
+	}
+}
+
+func (a *App) playbackOrder() []string {
+	if a.cfg.PlayMode == "shuffle" {
+		return a.shuffledSongs
+	}
+	return a.songs
+}
+
+func (a *App) adjacentTrack(direction int) string {
+	if direction > 0 && len(a.upNext) > 0 {
+		return a.upNext[0]
+	}
+	queue := a.playbackOrder()
+	if len(queue) == 0 {
+		return ""
+	}
+	index := slices.Index(queue, a.track)
+	if index < 0 {
+		if direction < 0 {
+			return queue[len(queue)-1]
+		}
+		return queue[0]
+	}
+	next := index + direction
+	if a.cfg.PlayMode == "repeat_all" || (a.cfg.PlayMode == "shuffle" && len(queue) > 1) {
+		next = (next + len(queue)) % len(queue)
+	}
+	if next < 0 || next >= len(queue) {
+		return ""
+	}
+	return queue[next]
+}
+
+func (a *App) finishPlayback() {
+	advance := !a.opening && !a.paused && !a.quitting
+	repeat := a.cfg.PlayMode == "repeat_one" && len(a.upNext) == 0
+	if advance && repeat && !a.transportBusy {
+		a.runTransport(func(p *sound.Player) bool { return p.Seek(0) }, func(ok bool) {
+			if ok {
+				a.position = 0
+				return
+			}
+			a.sessionFinished = true
+			if !a.opening {
+				a.playSong(a.track)
+			}
+		})
+		return
+	}
+	a.sessionFinished = true
+	if a.opening {
+		return
+	}
+	if advance {
+		next := a.adjacentTrack(1)
+		if repeat {
+			next = a.track
+		}
+		if next != "" {
+			a.playSong(next)
+			return
+		}
+	}
+	if a.duration > 0 {
+		a.position = a.duration
+	}
+	a.stopPlayback()
+}
+
+func (a *App) queueNextTrack(path string) {
+	a.removeQueuedTrack(path)
+	a.upNext = slices.Insert(a.upNext, 0, path)
+	a.notify("已设为下一首播放")
+}
+
+func (a *App) removeQueuedTrack(path string) {
+	if index := slices.Index(a.upNext, path); index >= 0 {
+		a.upNext = slices.Delete(a.upNext, index, index+1)
+	}
+}
+
+func (a *App) setPlayMode(mode string) {
+	if mode == a.cfg.PlayMode {
+		return
+	}
+	if mode == "repeat_one" {
+		a.modeBeforeRepeat = a.cfg.PlayMode
+	}
+	a.cfg.PlayMode = mode
+	a.refreshPlaybackQueue()
+	a.saveCfg()
+}
+
+func (a *App) toggleRepeatOne() {
+	if a.cfg.PlayMode != "repeat_one" {
+		a.setPlayMode("repeat_one")
+		return
+	}
+	mode := a.modeBeforeRepeat
+	if mode == "" {
+		mode = "sequence"
+	}
+	a.setPlayMode(mode)
 }
 
 // reportOutput tells the user when a stream could not use the preferred
@@ -148,26 +310,51 @@ func (a *App) reportOutput(fallback bool, device string) {
 
 func (a *App) stopPlayback() {
 	if a.session != nil {
-		a.session.Close()
+		a.session.CloseAsync()
 		a.session = nil
 	}
 	a.paused, a.ready = false, false
+	a.sessionFinished, a.transportBusy = false, false
+	a.nextProgress = time.Time{}
+}
+
+func (a *App) runTransport(action func(*sound.Player) bool, completed func(bool)) {
+	session := a.session
+	a.transportBusy = true
+	go func() {
+		ok := action(session)
+		a.post(func() {
+			if a.session != session {
+				return
+			}
+			a.transportBusy = false
+			completed(ok)
+		})
+	}()
 }
 
 func (a *App) togglePlayback() {
-	if a.opening {
+	if a.opening || a.transportBusy {
 		return
 	}
 	if a.session != nil {
-		if a.session.Pause(!a.paused) {
-			a.paused = !a.paused
-		} else {
-			a.notify("播放控制失败")
-		}
+		paused := !a.paused
+		a.paused = paused
+		a.runTransport(func(p *sound.Player) bool { return p.Pause(paused) }, func(ok bool) {
+			if !ok {
+				a.paused = !paused
+				a.notify("播放控制失败")
+			} else if paused {
+				if position, ok := a.session.Position(); ok {
+					a.position = position
+				}
+			}
+			a.nextProgress = time.Time{}
+		})
 	} else if a.track != "" {
 		a.playSong(a.track)
-	} else {
-		a.openSong()
+	} else if next := a.adjacentTrack(1); next != "" {
+		a.playSong(next)
 	}
 }
 

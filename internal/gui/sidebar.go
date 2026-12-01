@@ -32,7 +32,7 @@ type navItem struct {
 var navItems = []navItem{
 	{routeHome, "首页", lucide.House},
 	{routeSongs, "歌曲", lucide.AudioLines},
-	{routeArtists, "歌手", lucide.Mic},
+	{routeArtists, "歌手", lucide.UserRound},
 	{routeAlbums, "专辑", lucide.Disc},
 	{routePlaylists, "歌单", lucide.ListMusic},
 	{routeFavorites, "我喜欢", lucide.Heart},
@@ -99,13 +99,10 @@ func (a *App) sidebarNav(c *ui.Context) {
 
 // sidebarFooter 底部固定的设置入口，上下留出与顶部标题栏相当的呼吸空间。
 func (a *App) sidebarFooter(c *ui.Context) {
-	t := c.Theme()
 	ui.Column(c).
 		Shrink(0).
 		Padding(8, 8, 12, 8).
 		Children(func() {
-			// 与上方导航之间一条细分割线
-			ui.Box(c).Height(1).FillWidth().Margin(0, 4, 8, 4).Background(t.Border)
 			a.navButton(c, routeSettings, "设置", lucide.Settings, a.router.Path() == routeSettings, func() {
 				a.router.Push(routeSettings)
 			})

@@ -17,15 +17,23 @@ import (
 
 const FileName = "config.toml"
 
+const (
+	SongsViewList = "list"
+	SongsViewGrid = "grid"
+)
+
 type Config struct {
-	RememberTrack  bool   `toml:"remember_track"`
-	LastTrack      string `toml:"last_track,omitempty"`
-	OutputDevice   string `toml:"output_device"`
-	StartPage      string `toml:"start_page"`
-	ScanSubdirs    bool   `toml:"scan_subdirs"`
-	ScanHidden     bool   `toml:"scan_hidden"`
-	PlayMode       string `toml:"play_mode"`
-	RememberVolume bool   `toml:"remember_volume"`
+	RememberTrack   bool   `toml:"remember_track"`
+	LastTrack       string `toml:"last_track,omitempty"`
+	LastTrackTitle  string `toml:"last_track_title,omitempty"`
+	LastTrackArtist string `toml:"last_track_artist,omitempty"`
+	OutputDevice    string `toml:"output_device"`
+	StartPage       string `toml:"start_page"`
+	SongsView       string `toml:"songs_view"`
+	ScanSubdirs     bool   `toml:"scan_subdirs"`
+	ScanHidden      bool   `toml:"scan_hidden"`
+	PlayMode        string `toml:"play_mode"`
+	RememberVolume  bool   `toml:"remember_volume"`
 	// StartupVolume 在关闭音量记忆时使用，Volume 保存上次音量。
 	StartupVolume float32 `toml:"startup_volume"`
 	// CloseToTray 关闭窗口时是否最小化到托盘
@@ -51,6 +59,7 @@ func Default() *Config {
 	return &Config{
 		RememberTrack: true, OutputDevice: "auto",
 		StartPage:      "/home",
+		SongsView:      SongsViewList,
 		ScanSubdirs:    true,
 		PlayMode:       "sequence",
 		RememberVolume: true,
@@ -100,6 +109,9 @@ func loadFile(path string) (*Config, error) {
 	if !cfg.RememberTrack {
 		cfg.LastTrack = ""
 	}
+	if cfg.LastTrack == "" {
+		cfg.LastTrackTitle, cfg.LastTrackArtist = "", ""
+	}
 	// Legacy mpv IDs for the desktop audio servers contain the native sink name.
 	switch {
 	case strings.HasPrefix(cfg.OutputDevice, "pulse/"), strings.HasPrefix(cfg.OutputDevice, "pipewire/"), strings.HasPrefix(cfg.OutputDevice, "wasapi/"):
@@ -109,6 +121,7 @@ func loadFile(path string) (*Config, error) {
 		cfg.OutputDevice = "auto"
 	}
 	cfg.StartPage = validChoice(cfg.StartPage, "/home", "/songs", "/favorites", "/albums", "/artists", "/playlists")
+	cfg.SongsView = validChoice(cfg.SongsView, SongsViewList, SongsViewGrid)
 	cfg.PlayMode = validChoice(cfg.PlayMode, "sequence", "repeat_all", "repeat_one", "shuffle")
 	cfg.Theme = validChoice(cfg.Theme, "auto", "light", "dark")
 	cfg.LightStyle = validChoice(cfg.LightStyle, "standard", "soft")
