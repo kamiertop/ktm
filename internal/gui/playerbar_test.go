@@ -94,6 +94,88 @@ func TestPlayNextOverridesQueueAndAvoidsDuplicates(t *testing.T) {
 	}
 }
 
+func TestPlayerQueueShowsUpcomingTracks(t *testing.T) {
+	a := &App{
+		cfg: config.Default(), songs: []string{"outside.mp3"},
+		playbackSource: []string{"previous.mp3", "now.mp3", "later.mp3"},
+		track:          "now.mp3", trackTitle: "当前曲目",
+		upNext: []string{"manual.mp3"},
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			ui.Spacer(c)
+			a.playerBar(c)
+		})
+	}, 540, 600)
+	if err := tester.Click("播放列表"); err != nil {
+		t.Fatal(err)
+	}
+	manual, hasManual := tester.Find("manual")
+	later, hasLater := tester.Find("later")
+	button, hasButton := tester.Find("播放列表")
+	if !hasManual || !hasLater || !hasButton || manual.Y >= later.Y || later.Y >= button.Y ||
+		!tester.HasText("当前歌曲") || tester.HasText("outside") || tester.HasText("previous") {
+		t.Fatalf("unexpected queue panel: %q", tester.Texts())
+	}
+	tester.Key(0, ui.KeyEscape)
+	if a.playQueueOpen || tester.HasText("接下来播放") {
+		t.Fatal("Escape did not dismiss the playback list")
+	}
+	a.track = ""
+	a.upNext, a.playbackSource, a.songs = nil, nil, nil
+	tester.Frame()
+	if err := tester.Click("播放列表"); err != nil || !tester.HasText("暂无待播放歌曲") {
+		t.Fatalf("missing empty playback list: %v", err)
+	}
+}
+
+func TestPlaybackResumesAfterTracksOutsideSource(t *testing.T) {
+	a := &App{
+		cfg: config.Default(), track: "album-2",
+		playbackSource: []string{"album-1", "album-2", "album-3"},
+		upNext:         []string{"manual-1", "manual-2"},
+	}
+	if got := a.automaticQueueTail(); !slices.Equal(got, []string{"album-3"}) {
+		t.Fatalf("upcoming album tracks = %q, want album-3", got)
+	}
+	for _, path := range []string{"manual-1", "manual-2"} {
+		if next := a.adjacentTrack(1); next != path {
+			t.Fatalf("next manual track = %q, want %q", next, path)
+		}
+		a.removeQueuedTrack(path)
+		a.notePlayedTrack(path)
+	}
+	if next := a.adjacentTrack(1); next != "album-3" {
+		t.Fatalf("next after manual tracks = %q, want album-3", next)
+	}
+	if previous := a.adjacentTrack(-1); previous != "album-2" {
+		t.Fatalf("previous after a manual track = %q, want album-2", previous)
+	}
+	a.notePlayedTrack("album-3")
+	if next := a.adjacentTrack(1); next != "" || a.resumeAfterTrack != "" {
+		t.Fatal("the album should finish once its last track plays")
+	}
+}
+
+func TestAutomaticQueueTailUsesPlaybackOrder(t *testing.T) {
+	a := &App{
+		cfg: config.Default(), songs: []string{"a", "b", "c", "d"},
+		track: "a", upNext: []string{"c"},
+	}
+	if got := a.automaticQueueTail(); !slices.Equal(got, []string{"d"}) {
+		t.Fatalf("queue after manual track = %q", got)
+	}
+	a.cfg.PlayMode = "shuffle"
+	a.shuffledSongs = []string{"b", "d", "a", "c"}
+	if got := a.automaticQueueTail(); !slices.Equal(got, []string{"b", "d", "a"}) {
+		t.Fatalf("wrapped shuffle queue = %q", got)
+	}
+	a.cfg.PlayMode = "repeat_one"
+	if got := a.automaticQueueTail(); len(got) != 0 {
+		t.Fatalf("repeat-one shows automatic successors: %q", got)
+	}
+}
+
 func TestPlayerModeButtonsUseTheCurrentQueue(t *testing.T) {
 	dir := flag.Lookup("dir").Value
 	previousDir := dir.String()

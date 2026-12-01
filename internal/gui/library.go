@@ -9,7 +9,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/kamiertop/ktm/internal/db"
 	"github.com/kamiertop/ktm/internal/library"
+	"github.com/kamiertop/ktm/internal/sound"
 	"github.com/oneo-me/onevra/source/components"
 )
 
@@ -79,12 +81,20 @@ func (a *App) startLibraryScan() {
 	}
 	dirs := slices.Clone(a.cfg.MusicDirs)
 	opts := library.ScanOptions{Subdirs: a.cfg.ScanSubdirs, Hidden: a.cfg.ScanHidden}
+	a.updateLibrary(func() ([]string, error) { return library.Scan(a.scanContext, dirs, opts) })
+}
+
+func (a *App) updateLibrary(loadPaths func() ([]string, error)) {
 	done := make(chan struct{})
 	a.scanDone = done
 	a.scanStatus = ""
 	go func() {
 		defer close(done)
-		paths, err := library.Scan(a.scanContext, dirs, opts)
+		paths, err := loadPaths()
+		var artists []library.Artist
+		var albums []library.Album
+		var covers map[db.GroupCoverKey][]byte
+		var searchTracks []searchTrack
 		var status string
 		if err != nil {
 			slog.Error("scan music directories", "error", err)
@@ -93,13 +103,27 @@ func (a *App) startLibraryScan() {
 			if errors.As(err, &pathErr) {
 				status = fmt.Sprintf("无法读取 %s，已保留上次结果", pathErr.Path)
 			}
-		} else if err = a.db.ReplaceSongs(a.scanContext, paths); err != nil {
-			slog.Error("save music library", "error", err)
-			status = "无法保存曲库，已保留上次结果"
-		} else if len(paths) == 0 {
-			status = "未找到支持的音频文件"
 		} else {
-			status = fmt.Sprintf("扫描完成，共 %d 首歌曲", len(paths))
+			var tags map[string]sound.TrackMetadata
+			tags, err = library.ReadMetadata(a.scanContext, paths)
+			if err == nil {
+				artists = library.GroupArtists(paths, tags)
+				albums = library.GroupAlbums(paths, tags)
+				covers, err = scanGroupCovers(a.scanContext, artists, albums)
+			}
+			if err == nil {
+				err = a.db.ReplaceSongs(a.scanContext, paths, tags, covers)
+			}
+			switch {
+			case err != nil:
+				slog.Error("update music library", "error", err)
+				status = "无法更新曲库，已保留上次结果"
+			case len(paths) == 0:
+				status = "未找到支持的音频文件"
+			default:
+				searchTracks = indexSearchTracks(paths, tags)
+				status = fmt.Sprintf("扫描完成，共 %d 首歌曲", len(paths))
+			}
 		}
 		a.post(func() {
 			a.scanDone = nil
@@ -108,12 +132,19 @@ func (a *App) startLibraryScan() {
 			}
 			if err == nil {
 				a.songs = paths
+				a.searchTracks = searchTracks
+				a.search.stale = true
+				a.artists = artists
+				a.albums = albums
+				a.groupCovers = nil
+				a.groupThumbnails = covers
 				a.songDetails = nil
 				available := make(map[string]bool, len(paths))
 				for _, path := range paths {
 					available[path] = true
 				}
 				a.upNext = slices.DeleteFunc(a.upNext, func(path string) bool { return !available[path] })
+				a.playbackSource = slices.DeleteFunc(a.playbackSource, func(path string) bool { return !available[path] })
 				a.refreshPlaybackQueue()
 				a.refreshHomeTracks(false)
 			}

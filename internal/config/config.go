@@ -30,6 +30,7 @@ type Config struct {
 	OutputDevice    string `toml:"output_device"`
 	StartPage       string `toml:"start_page"`
 	SongsView       string `toml:"songs_view"`
+	ArtistsView     string `toml:"artists_view"`
 	ScanSubdirs     bool   `toml:"scan_subdirs"`
 	ScanHidden      bool   `toml:"scan_hidden"`
 	PlayMode        string `toml:"play_mode"`
@@ -60,6 +61,7 @@ func Default() *Config {
 		RememberTrack: true, OutputDevice: "auto",
 		StartPage:      "/home",
 		SongsView:      SongsViewList,
+		ArtistsView:    SongsViewList,
 		ScanSubdirs:    true,
 		PlayMode:       "sequence",
 		RememberVolume: true,
@@ -122,6 +124,7 @@ func loadFile(path string) (*Config, error) {
 	}
 	cfg.StartPage = validChoice(cfg.StartPage, "/home", "/songs", "/favorites", "/albums", "/artists", "/playlists")
 	cfg.SongsView = validChoice(cfg.SongsView, SongsViewList, SongsViewGrid)
+	cfg.ArtistsView = validChoice(cfg.ArtistsView, SongsViewList, SongsViewGrid)
 	cfg.PlayMode = validChoice(cfg.PlayMode, "sequence", "repeat_all", "repeat_one", "shuffle")
 	cfg.Theme = validChoice(cfg.Theme, "auto", "light", "dark")
 	cfg.LightStyle = validChoice(cfg.LightStyle, "standard", "soft")

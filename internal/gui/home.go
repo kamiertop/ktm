@@ -202,5 +202,5 @@ func (a *App) homeCoverCard(c *ui.Context, track homeTrack, pos coverPlacement, 
 			caption.TextAlign(ui.End)
 		}
 	})
-	return card.OnClick(func() { a.playSong(track.path) })
+	return card.OnClick(func() { a.playFromSource(track.path, nil) })
 }

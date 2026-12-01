@@ -20,7 +20,24 @@ const (
 )
 
 func (a *App) playSong(path string) {
-	a.openStream(path, a.cfg.OutputDevice, false)
+	a.openStream([]string{path}, a.cfg.OutputDevice, false, nil)
+}
+
+func (a *App) playFromSource(path string, songs []string) {
+	a.playSourceTracks([]string{path}, songs)
+}
+
+func (a *App) playSourceTracks(paths, songs []string) {
+	a.openStream(paths, a.cfg.OutputDevice, false, func() { a.setPlaybackSource(songs) })
+}
+
+func (a *App) setPlaybackSource(songs []string) {
+	a.resumeAfterTrack = ""
+	if (a.playbackSource == nil) == (songs == nil) && slices.Equal(a.playbackSource, songs) {
+		return
+	}
+	a.playbackSource = slices.Clone(songs)
+	a.refreshPlaybackQueue()
 }
 
 func (a *App) selectOutput(device string) {
@@ -32,17 +49,21 @@ func (a *App) selectOutput(device string) {
 		a.saveCfg()
 		return
 	}
-	a.openStream(a.track, device, true)
+	a.openStream([]string{a.track}, device, true, nil)
 }
 
-func (a *App) openStream(path, device string, switching bool) {
-	if a.opening || a.quitting {
+func (a *App) openStream(paths []string, device string, switching bool, started func()) {
+	if a.opening || a.quitting || len(paths) == 0 {
 		return
 	}
+	paths = slices.Clone(paths)
 	a.opening = true
 	old := a.session
 	gain := a.volume
-	keepCover := a.track == path && a.trackCover != nil
+	coveredTrack := ""
+	if a.trackCover != nil {
+		coveredTrack = a.track
+	}
 	// Read the old stream before the output changes underneath it: switching
 	// a card profile retires the old sink, and the server may then fail the
 	// old stream, which would make a later Position() read meaningless.
@@ -56,12 +77,14 @@ func (a *App) openStream(path, device string, switching bool) {
 	}
 	id := strings.TrimPrefix(device, "native/")
 	go func() {
-		p, err := sound.OpenAt(path, id, gain, pos)
+		path, p, skipped, err := openFirstTrack(paths, func(path string) (*sound.Player, error) {
+			return sound.OpenAt(path, id, gain, pos)
+		})
 		var tags sound.TrackTags
 		var cover *ui.Bitmap
 		if p != nil {
 			tags = p.TakeTags()
-			if !keepCover {
+			if path != coveredTrack {
 				cover = loadCover(path, tags.Cover, 640)
 			}
 			tags.Cover = nil
@@ -79,11 +102,17 @@ func (a *App) openStream(path, device string, switching bool) {
 				}
 				return
 			}
-			if err != nil {
-				if !switching {
-					a.removeQueuedTrack(path)
+			if !switching {
+				for _, failed := range paths[:skipped] {
+					a.removeQueuedTrack(failed)
 				}
-				a.notify(err.Error())
+			}
+			if err != nil {
+				if len(paths) > 1 {
+					a.notify("没有找到可播放的歌曲")
+				} else {
+					a.notify(err.Error())
+				}
 				return
 			}
 			// The preferred output was offline, so the stream follows the system default.
@@ -120,11 +149,19 @@ func (a *App) openStream(path, device string, switching bool) {
 			if a.track != path || cover != nil {
 				a.trackCover = cover
 			}
-			a.track = path
+			if !switching {
+				a.notePlayedTrack(path)
+			}
+			if started != nil {
+				started()
+			}
 			a.rememberPlayerTrack()
 			if switching {
 				a.cfg.OutputDevice = device
 				a.saveCfg()
+			}
+			if skipped > 0 {
+				a.notify(fmt.Sprintf("已跳过 %d 首无法播放的歌曲", skipped))
 			}
 			a.reportOutput(fallback, id)
 			p.Watch(func(e sound.Event) {
@@ -150,6 +187,35 @@ func (a *App) openStream(path, device string, switching bool) {
 			})
 		})
 	}()
+}
+
+func openFirstTrack(paths []string, open func(string) (*sound.Player, error)) (string, *sound.Player, int, error) {
+	var lastErr error
+	for i, path := range paths {
+		player, err := open(path)
+		if err == nil {
+			return path, player, i, nil
+		}
+		lastErr = err
+	}
+	return "", nil, len(paths), lastErr
+}
+
+func (a *App) notePlayedTrack(path string) {
+	source := a.sourceSongs()
+	if slices.Contains(source, path) {
+		a.resumeAfterTrack = ""
+	} else if a.resumeAfterTrack == "" && slices.Contains(source, a.track) {
+		a.resumeAfterTrack = a.track
+	}
+	a.track = path
+}
+
+func (a *App) playbackCursor() string {
+	if a.resumeAfterTrack != "" {
+		return a.resumeAfterTrack
+	}
+	return a.track
 }
 
 func (a *App) loadPlayerCover(path string) {
@@ -181,12 +247,12 @@ func (a *App) refreshPlaybackQueue() {
 	if a.cfg.PlayMode != "shuffle" {
 		return
 	}
-	a.shuffledSongs = slices.Clone(a.songs)
+	a.shuffledSongs = slices.Clone(a.sourceSongs())
 	rand.Shuffle(len(a.shuffledSongs), func(i, j int) {
 		a.shuffledSongs[i], a.shuffledSongs[j] = a.shuffledSongs[j], a.shuffledSongs[i]
 	})
 	// Switching modes keeps the current song as the start of the new order.
-	if index := slices.Index(a.shuffledSongs, a.track); index > 0 {
+	if index := slices.Index(a.shuffledSongs, a.playbackCursor()); index > 0 {
 		a.shuffledSongs[0], a.shuffledSongs[index] = a.shuffledSongs[index], a.shuffledSongs[0]
 	}
 }
@@ -194,6 +260,13 @@ func (a *App) refreshPlaybackQueue() {
 func (a *App) playbackOrder() []string {
 	if a.cfg.PlayMode == "shuffle" {
 		return a.shuffledSongs
+	}
+	return a.sourceSongs()
+}
+
+func (a *App) sourceSongs() []string {
+	if a.playbackSource != nil {
+		return a.playbackSource
 	}
 	return a.songs
 }
@@ -206,21 +279,71 @@ func (a *App) adjacentTrack(direction int) string {
 	if len(queue) == 0 {
 		return ""
 	}
-	index := slices.Index(queue, a.track)
+	index := slices.Index(queue, a.playbackCursor())
 	if index < 0 {
 		if direction < 0 {
 			return queue[len(queue)-1]
 		}
 		return queue[0]
 	}
+	if direction < 0 && a.resumeAfterTrack != "" {
+		return queue[index]
+	}
 	next := index + direction
-	if a.cfg.PlayMode == "repeat_all" || (a.cfg.PlayMode == "shuffle" && len(queue) > 1) {
+	if a.wrapsPlaybackOrder(queue) {
 		next = (next + len(queue)) % len(queue)
 	}
 	if next < 0 || next >= len(queue) {
 		return ""
 	}
 	return queue[next]
+}
+
+func (a *App) wrapsPlaybackOrder(queue []string) bool {
+	return a.cfg.PlayMode == "repeat_all" || (a.cfg.PlayMode == "shuffle" && len(queue) > 1)
+}
+
+// tracksAfter returns at most one pass through the order after cursor.
+func (a *App) tracksAfter(cursor string, includeCursorOnWrap bool) []string {
+	queue := a.playbackOrder()
+	index := slices.Index(queue, cursor)
+	if index < 0 {
+		return queue
+	}
+	if a.wrapsPlaybackOrder(queue) {
+		end := index
+		if includeCursorOnWrap {
+			end++
+		}
+		return slices.Concat(queue[index+1:], queue[:end])
+	}
+	return queue[index+1:]
+}
+
+func (a *App) playFollowing(automatic bool) {
+	a.openStream(a.followingTracks(automatic), a.cfg.OutputDevice, false, nil)
+}
+
+func (a *App) followingTracks(automatic bool) []string {
+	next := a.tracksAfter(a.playbackCursor(), true)
+	if automatic && a.cfg.PlayMode == "repeat_one" {
+		next = []string{a.track}
+	}
+	if len(a.upNext) == 0 {
+		return next
+	}
+	queued := make(map[string]bool, len(a.upNext))
+	paths := make([]string, 0, len(a.upNext)+len(next))
+	for _, path := range a.upNext {
+		queued[path] = true
+		paths = append(paths, path)
+	}
+	for _, path := range next {
+		if !queued[path] {
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }
 
 func (a *App) finishPlayback() {
@@ -244,12 +367,8 @@ func (a *App) finishPlayback() {
 		return
 	}
 	if advance {
-		next := a.adjacentTrack(1)
-		if repeat {
-			next = a.track
-		}
-		if next != "" {
-			a.playSong(next)
+		if repeat || a.adjacentTrack(1) != "" {
+			a.playFollowing(true)
 			return
 		}
 	}
@@ -353,8 +472,8 @@ func (a *App) togglePlayback() {
 		})
 	} else if a.track != "" {
 		a.playSong(a.track)
-	} else if next := a.adjacentTrack(1); next != "" {
-		a.playSong(next)
+	} else if a.adjacentTrack(1) != "" {
+		a.playFollowing(false)
 	}
 }
 

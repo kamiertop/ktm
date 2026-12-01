@@ -23,8 +23,7 @@ func (a *App) pageHeader(c *ui.Context, title, subtitle string, actions func()) 
 				AlignItems(ui.Center).
 				Gap(12).
 				Children(func() {
-					ui.Text(c, title).FontSize(22).FontWeight(700)
-					ui.Spacer(c)
+					ui.Text(c, title).Grow(1).MinWidth(0).SingleLine().FontSize(22).FontWeight(700)
 					if actions != nil {
 						actions()
 					}
@@ -171,22 +170,4 @@ func (a *App) entryCard(c *ui.Context, icon func() *ui.SVG, title, desc, path st
 // goSettings 是空状态里“去设置”的动作。
 func (a *App) goSettings() func() {
 	return func() { a.router.Push(routeSettings) }
-}
-
-// pageArtists 歌手页。
-func (a *App) pageArtists(c *ui.Context) {
-	a.pageFrame(c, "歌手", "共 0 位", nil, func() {
-		emptyState(c, lucide.Mic, "还没有歌手信息",
-			"扫描音乐目录后，按歌手浏览你的曲库",
-			"去设置", a.goSettings())
-	})
-}
-
-// pageAlbums 专辑页。
-func (a *App) pageAlbums(c *ui.Context) {
-	a.pageFrame(c, "专辑", "共 0 张", nil, func() {
-		emptyState(c, lucide.Disc, "还没有专辑信息",
-			"扫描音乐目录后，按专辑浏览你的曲库",
-			"去设置", a.goSettings())
-	})
 }

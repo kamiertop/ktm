@@ -2,7 +2,9 @@ package gui
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,44 +18,58 @@ func (a *App) pageSongs(c *ui.Context) {
 	songs := a.songs
 	a.pageFrame(c, "歌曲", fmt.Sprintf("共 %d 首", len(songs)), func() {
 		if len(songs) > 0 {
-			a.songsViewControl(c)
-			components.Button(c, "", components.ButtonPrimary).Label("播放全部").
-				Gap(6).Children(func() {
-				components.Icon(c, lucide.Play).Size(15, 15)
-				ui.Text(c, "播放全部")
-			}).OnClick(func() {
-				if queue := a.playbackOrder(); len(queue) > 0 {
-					a.playSong(queue[0])
-				}
-			})
+			a.viewModeControl(c, &a.cfg.SongsView)
+			a.playAllButton(c, nil)
 		}
 	}, func() {
 		if len(songs) == 0 {
 			a.emptyLibrary(c, false)
 			return
 		}
-		key := func(i int) any { return songs[i] }
 		if a.cfg.SongsView == config.SongsViewGrid {
-			a.songGrid.Key = key
-			ui.GridView(c.Key("songs-grid"), &a.songGrid, len(songs), 148, 236, func(i int) {
-				a.songTile(c, songs[i])
-			}).Fill().MaxWidth(1560).AlignSelf(ui.Center).Padding(0, 28, 12, 28)
+			a.songsGrid(c.Key("songs-grid"), &a.songGrid, songs, a.playOrToggleSong)
 			return
 		}
 		a.songsList(c.Key("songs-list"), &a.songList, songs)
 	})
 }
 
-func (a *App) songsViewControl(c *ui.Context) {
+func (a *App) playAllButton(c *ui.Context, songs []string) {
+	components.Button(c, "", components.ButtonPrimary).Label("播放全部").
+		Shrink(0).Gap(6).Children(func() {
+		components.Icon(c, lucide.Play).Size(15, 15)
+		ui.Text(c, "播放全部")
+	}).OnClick(func() {
+		queue := songs
+		if queue == nil {
+			queue = a.songs
+		}
+		if len(queue) == 0 {
+			return
+		}
+		if a.cfg.PlayMode == "shuffle" {
+			switch {
+			case slices.Equal(queue, a.sourceSongs()) && len(a.shuffledSongs) > 0:
+				queue = a.shuffledSongs
+			default:
+				queue = slices.Clone(queue)
+				rand.Shuffle(len(queue), func(i, j int) { queue[i], queue[j] = queue[j], queue[i] })
+			}
+		}
+		a.playSourceTracks(queue, songs)
+	})
+}
+
+func (a *App) viewModeControl(c *ui.Context, mode *string) {
 	t := c.Theme()
-	ui.Row(c.Key("songs-view")).Gap(2).Padding(2).Radius(9).Background(t.Surface).Border(1, t.Border).
+	ui.Row(c.Key("view-mode")).Shrink(0).Gap(2).Padding(2).Radius(9).Background(t.Surface).Border(1, t.Border).
 		Children(func() {
 			for _, view := range []struct {
 				id    string
 				label string
 				icon  func() *ui.SVG
 			}{{config.SongsViewList, "列表视图", lucide.List}, {config.SongsViewGrid, "网格视图", lucide.LayoutGrid}} {
-				active := a.cfg.SongsView == view.id
+				active := *mode == view.id
 				button := ui.ButtonBase(c.Key(view.id)).Size(30, 30).Radius(7).
 					Role(ui.RoleToggleButton).Checked(active).Label(view.label).Tooltip(view.label)
 				color := t.TextMuted
@@ -68,13 +84,23 @@ func (a *App) songsViewControl(c *ui.Context) {
 					components.Icon(c, view.icon).Size(16, 16).TextColor(color)
 				})
 				button.OnClick(func() {
-					if a.cfg.SongsView != view.id {
-						a.cfg.SongsView = view.id
+					if *mode != view.id {
+						*mode = view.id
 						a.saveCfg()
 					}
 				})
 			}
 		})
+}
+
+func (a *App) songsGrid(c *ui.Context, state *ui.GridState, songs []string, play func(string)) {
+	if state != nil {
+		state.Key = func(i int) any { return songs[i] }
+	}
+	ui.GridView(c, state, len(songs), 148, 236, func(i int) {
+		path := songs[i]
+		a.songTile(c, path, func() { play(path) })
+	}).Fill().MaxWidth(1560).AlignSelf(ui.Center).Padding(0, 28, 12, 28)
 }
 
 func songTitle(path string) string {
@@ -87,13 +113,18 @@ func songTitle(path string) string {
 }
 
 func (a *App) songsList(c *ui.Context, state *ui.ListState, songs []string) {
+	a.songListWithActions(c, state, songs, a.playOrToggleSong, nil)
+}
+
+func (a *App) songListWithActions(c *ui.Context, state *ui.ListState, songs []string, play func(string), extra func(*ui.Context, string)) {
 	ui.List(c, state, len(songs)).Fill().Padding(0, 28, 12, 28).
 		ItemKey(func(i int) any { return songs[i] }).Rows(func(row ui.ListRow) {
-		a.songRow(row.Context, songs[row.Index])
+		path := songs[row.Index]
+		a.songRow(row.Context, path, func() { play(path) }, extra)
 	})
 }
 
-func (a *App) songRow(c *ui.Context, path string) {
+func (a *App) songRow(c *ui.Context, path string, play func(), extra func(*ui.Context, string)) {
 	t := c.Theme()
 	title := songTitle(path)
 	details := a.detailsForSong(path)
@@ -110,14 +141,17 @@ func (a *App) songRow(c *ui.Context, path string) {
 			ui.Box(c).Size(40, 40).Shrink(0).Radius(7).Clip().Background(t.Surface).
 				Center().Children(func() { songThumbnail(c, details.cover, 18) })
 			ui.Text(c, title).Grow(1).MinWidth(0).SingleLine().FontSize(14).FontWeight(600)
-		}).OnClick(func() { a.playOrToggleSong(path) })
+		}).OnClick(play)
 		ui.Text(c, songTime(details.duration)).Width(50).Shrink(0).TextAlign(ui.End).
 			FontSize(12).TextColor(t.TextMuted)
-		a.songActions(c, path, 31)
+		a.songActions(c, path, 31, play)
+		if extra != nil {
+			extra(c, path)
+		}
 	})
 }
 
-func (a *App) songTile(c *ui.Context, path string) {
+func (a *App) songTile(c *ui.Context, path string, play func()) {
 	t := c.Theme()
 	title := songTitle(path)
 	details := a.detailsForSong(path)
@@ -135,12 +169,12 @@ func (a *App) songTile(c *ui.Context, path string) {
 		ui.ButtonBase(c.Key("song")).FillWidth().Grow(1).MinHeight(0).Radius(9).Clip().
 			Background(t.Background.Mix(t.Accent, .08)).Label(title).Tooltip(title).
 			Children(func() { songThumbnail(c, details.cover, 35) }).
-			OnClick(func() { a.playOrToggleSong(path) })
+			OnClick(play)
 		ui.Row(c).FillWidth().Shrink(0).PaddingX(2).Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, title).Grow(1).MinWidth(0).SingleLine().FontSize(13.5).FontWeight(650)
 			ui.Text(c, songTime(details.duration)).Shrink(0).FontSize(11).TextColor(t.TextMuted)
 		})
-		a.songActions(c, path, 26)
+		a.songActions(c, path, 26, play)
 	})
 }
 
@@ -160,14 +194,22 @@ func songTime(duration time.Duration) string {
 }
 
 func (a *App) playOrToggleSong(path string) {
+	a.selectSong(path, nil)
+}
+
+func (a *App) selectSong(path string, songs []string) {
+	if a.opening || a.quitting {
+		return
+	}
 	if a.track == path && a.session != nil {
+		a.setPlaybackSource(songs)
 		a.togglePlayback()
 		return
 	}
-	a.playSong(path)
+	a.playFromSource(path, songs)
 }
 
-func (a *App) songActions(c *ui.Context, path string, size float32) {
+func (a *App) songActions(c *ui.Context, path string, size float32, play func()) {
 	t := c.Theme()
 	ui.Row(c).Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {
 		liked := a.favorites[path]
@@ -184,7 +226,7 @@ func (a *App) songActions(c *ui.Context, path string, size float32) {
 			icon, label = lucide.Pause, "暂停"
 		}
 		songActionButton(c, "play", label, icon, size, t.Accent, playing).
-			OnClick(func() { a.playOrToggleSong(path) })
+			OnClick(play)
 
 		queued := len(a.upNext) > 0 && a.upNext[0] == path
 		songActionButton(c, "play-next", "下一首播放", lucide.ListStart, size, t.Text, queued).

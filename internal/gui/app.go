@@ -14,6 +14,7 @@ import (
 	"github.com/kamiertop/ktm/component"
 	"github.com/kamiertop/ktm/internal/config"
 	"github.com/kamiertop/ktm/internal/db"
+	"github.com/kamiertop/ktm/internal/library"
 	"github.com/kamiertop/ktm/internal/sound"
 	"github.com/kamiertop/ktm/style"
 )
@@ -30,7 +31,10 @@ type App struct {
 	nextProgress            time.Time
 	modeBeforeRepeat        string
 	shuffledSongs           []string
+	playbackSource          []string
+	resumeAfterTrack        string
 	upNext                  []string
+	playQueueOpen           bool
 	session                 *sound.Player
 	sessionFinished         bool
 	transportBusy           bool
@@ -47,13 +51,25 @@ type App struct {
 	volume                  float32 // 当前会话的音量
 	settings                string  // 设置页当前选中的分类 ID
 	songs                   []string
+	searchTracks            []searchTrack
+	search                  searchState
 	songList                ui.ListState
 	songGrid                ui.GridState
 	songDetails             *songDetailsCache
+	artists                 []library.Artist
+	albums                  []library.Album
+	albumGrid               ui.GridState
+	groupCovers             *groupCoverCache
+	groupThumbnails         map[db.GroupCoverKey][]byte
+	artistList              ui.ListState
+	artistGrid              ui.GridState
 	favorites               map[string]bool
 	playlists               []db.Playlist
-	activePlaylist          int64
+	playlistsExpanded       bool
 	playlistDialog          bool
+	editingPlaylist         int64
+	deletingPlaylist        int64
+	playlistDeleteDialog    bool
 	playlistName            string
 	playlistSong            string
 	playlistError           string
@@ -83,7 +99,7 @@ func Run() (err error) {
 		return fmt.Errorf("打开数据库: %w", err)
 	}
 	defer func() { err = errors.Join(err, tursoDB.Close()) }()
-	songs, err := tursoDB.Songs()
+	scanned, err := tursoDB.Songs()
 	if err != nil {
 		return fmt.Errorf("读取曲库: %w", err)
 	}
@@ -95,16 +111,20 @@ func Run() (err error) {
 
 	a := &App{
 		cfg: cfg, track: cfg.LastTrack,
-		trackTitle:  cfg.LastTrackTitle,
-		trackArtist: cfg.LastTrackArtist,
-		volume:      cfg.InitialVolume(),
-		db:          tursoDB,
-		router:      ui.NewRouter(cfg.StartPage),
-		settings:    "general",
-		songs:       songs,
-		favorites:   favorites,
-		playlists:   playlists,
-		scanContext: scanContext,
+		trackTitle:      cfg.LastTrackTitle,
+		trackArtist:     cfg.LastTrackArtist,
+		volume:          cfg.InitialVolume(),
+		db:              tursoDB,
+		router:          ui.NewRouter(cfg.StartPage),
+		settings:        "general",
+		songs:           scanned.Paths,
+		searchTracks:    indexSearchTracks(scanned.Paths, scanned.Tags),
+		artists:         library.GroupArtists(scanned.Paths, scanned.Tags),
+		albums:          library.GroupAlbums(scanned.Paths, scanned.Tags),
+		groupThumbnails: scanned.Covers,
+		favorites:       favorites,
+		playlists:       playlists,
+		scanContext:     scanContext,
 	}
 	a.refreshPlaybackQueue()
 	a.applyTheme()
@@ -138,8 +158,10 @@ func Run() (err error) {
 		if err := a.setTray(); err != nil {
 			slog.Error("create system tray failed", "error", err)
 		}
-		if a.cfg.ReScanOnStartup {
+		if a.cfg.ReScanOnStartup && a.canScanLibrary() {
 			a.startLibraryScan()
+		} else if scanned.NeedsMetadata || len(scanned.Covers) < len(a.artists)+len(a.albums) {
+			a.updateLibrary(func() ([]string, error) { return scanned.Paths, nil })
 		}
 	})
 
@@ -253,6 +275,7 @@ func (a *App) themeFor(c *ui.Context) *ui.Theme {
 }
 
 func (a *App) view(c *ui.Context) {
+	a.settingsShortcut(c)
 	c.SetTheme(a.themeFor(c))
 	t := c.Theme()
 
@@ -281,7 +304,7 @@ func (a *App) view(c *ui.Context) {
 				Shrink(1).
 				MinWidth(0).
 				Children(func() {
-					component.TitleBar(c, a.window, a.themeSwitch)
+					component.TitleBar(c, a.window, a.router, a.searchBar, a.themeSwitch)
 
 					ui.Box(c.Key("content")).
 						Grow(1).
@@ -302,6 +325,16 @@ func (a *App) view(c *ui.Context) {
 		a.toast = ""
 	}
 	a.playlistDialogView(c)
+	a.playlistDeleteView(c)
+}
+
+func (a *App) settingsShortcut(c *ui.Context) {
+	if !a.playlistDialog && !a.playlistDeleteDialog && c.Shortcut(ui.Ctrl, ui.KeyP) {
+		a.search.open = false
+		a.themeOpen = false
+		a.playQueueOpen = false
+		a.router.Push(routeSettings)
+	}
 }
 
 // route 根据路径分发页面。
@@ -315,13 +348,13 @@ func (a *App) route(c *ui.Context, r *ui.Route) {
 		a.pageSongs(c)
 	case r.Match(routeArtists):
 		r.Title("歌手")
-		a.pageArtists(c)
+		a.pageArtists(c, r.Query("artist"))
 	case r.Match(routeAlbums):
 		r.Title("专辑")
-		a.pageAlbums(c)
+		a.pageAlbums(c, r.Query("album"))
 	case r.Match(routePlaylists):
 		r.Title("歌单")
-		a.pagePlaylists(c)
+		a.pagePlaylists(c, r.Query("id"))
 	case r.Match(routeFavorites):
 		r.Title("我喜欢")
 		a.pageFavorites(c)

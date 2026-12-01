@@ -5,19 +5,39 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"io"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 )
 
 const maxTagBytes = 16 << 20
 
+type TrackMetadata struct {
+	Title, Artist, Album, AlbumArtist string
+	Disc, Track                       int
+}
+
 type TrackTags struct {
-	Title, Artist string
-	Cover         []byte
+	TrackMetadata
+	Cover []byte
+}
+
+type tagReader struct {
+	TrackTags
+	readCover bool
 }
 
 // ReadTags reads cover art and display metadata without decoding audio.
 func ReadTags(path string) TrackTags {
+	return readTags(path, true)
+}
+
+// ReadMetadata reads text and track numbers without decoding embedded artwork.
+func ReadMetadata(path string) TrackMetadata {
+	return readTags(path, false).TrackMetadata
+}
+
+func readTags(path string, readCover bool) TrackTags {
 	f, err := openLocalAudio(path)
 	if err != nil {
 		return TrackTags{}
@@ -27,16 +47,14 @@ func ReadTags(path string) TrackTags {
 	if err != nil {
 		return TrackTags{}
 	}
-	var tags TrackTags
+	tags := tagReader{readCover: readCover}
 	var head [12]byte
 	if _, err := f.ReadAt(head[:], 0); err != nil {
-		return tags
+		return tags.TrackTags
 	}
 	if string(head[:3]) == "ID3" {
 		size := int64(syncSafeSize(head[6:10]))
-		if head[3] >= 3 && head[3] <= 4 && head[5]&0xc0 == 0 {
-			id3Tags(io.NewSectionReader(f, 10, min(size, maxTagBytes)), head[3], &tags)
-		}
+		readID3Frames(f, 0, info.Size(), head[:], &tags)
 		if _, err := f.ReadAt(head[:], 10+size); err == nil && string(head[:4]) == "fLaC" {
 			flacTags(io.NewSectionReader(f, 14+size, maxTagBytes), &tags)
 		}
@@ -48,11 +66,14 @@ func ReadTags(path string) TrackTags {
 			oggTags(io.NewSectionReader(f, 0, maxTagBytes), &tags)
 		case string(head[4:8]) == "ftyp":
 			mp4Tags(f, 0, info.Size(), 0, "", &tags)
+			if tags.Artist == "" {
+				tags.Artist = tags.AlbumArtist
+			}
 		case string(head[:4]) == "RIFF" && string(head[8:12]) == "WAVE":
 			waveTags(f, info.Size(), &tags)
 		}
 	}
-	if (tags.Title == "" || tags.Artist == "") && info.Size() >= 128 {
+	if (tags.Title == "" || tags.Artist == "" || tags.Album == "" || tags.Track == 0) && info.Size() >= 128 {
 		var tail [128]byte
 		if _, err := f.ReadAt(tail[:], info.Size()-128); err == nil && string(tail[:3]) == "TAG" {
 			if tags.Title == "" {
@@ -61,13 +82,39 @@ func ReadTags(path string) TrackTags {
 			if tags.Artist == "" {
 				tags.Artist = tagText(append([]byte{0}, tail[33:63]...))
 			}
+			if tags.Album == "" {
+				tags.Album = tagText(append([]byte{0}, tail[63:93]...))
+			}
+			if tags.Track == 0 && tail[125] == 0 {
+				tags.Track = int(tail[126])
+			}
 		}
 	}
-	return tags
+	tags.Title = strings.ToValidUTF8(tags.Title, "\uFFFD")
+	tags.Artist = strings.ToValidUTF8(tags.Artist, "\uFFFD")
+	tags.Album = strings.ToValidUTF8(tags.Album, "\uFFFD")
+	tags.AlbumArtist = strings.ToValidUTF8(tags.AlbumArtist, "\uFFFD")
+	return tags.TrackTags
+}
+
+func tagNumber(value string) int {
+	number, _, _ := strings.Cut(value, "/")
+	n, err := strconv.ParseUint(strings.TrimSpace(number), 10, 16)
+	if err != nil {
+		return 0
+	}
+	return int(n)
 }
 
 func syncSafeSize(p []byte) uint32 {
 	return uint32(p[0]&127)<<21 | uint32(p[1]&127)<<14 | uint32(p[2]&127)<<7 | uint32(p[3]&127)
+}
+
+func readID3Frames(r io.ReaderAt, start, end int64, head []byte, tags *tagReader) {
+	if string(head[:3]) == "ID3" && head[3] >= 3 && head[3] <= 4 && head[5]&0xc0 == 0 {
+		size := int64(syncSafeSize(head[6:10]))
+		id3Tags(io.NewSectionReader(r, start+10, min(size, end-start-10, maxTagBytes)), head[3], tags)
+	}
 }
 
 func tagText(data []byte) string {
@@ -105,7 +152,7 @@ func tagText(data []byte) string {
 	return strings.TrimSpace(text)
 }
 
-func id3Tags(r io.Reader, version byte, tags *TrackTags) {
+func id3Tags(r io.Reader, version byte, tags *tagReader) {
 	var frame [10]byte
 	var front bool
 	for {
@@ -120,7 +167,13 @@ func id3Tags(r io.Reader, version byte, tags *TrackTags) {
 			return
 		}
 		kind := string(frame[:4])
-		if frame[9] != 0 || (kind != "APIC" && (size > 16<<10 || (kind != "TIT2" && kind != "TPE1"))) {
+		isText := false
+		switch kind {
+		case "TIT2", "TPE1", "TALB", "TPE2", "TPOS", "TRCK":
+			isText = size <= 16<<10
+		}
+		isCover := tags.readCover && kind == "APIC"
+		if frame[9] != 0 || (!isText && !isCover) {
 			if _, err := io.CopyN(io.Discard, r, int64(size)); err != nil {
 				return
 			}
@@ -135,6 +188,14 @@ func id3Tags(r io.Reader, version byte, tags *TrackTags) {
 			tags.Title = tagText(data)
 		case "TPE1":
 			tags.Artist = tagText(data)
+		case "TALB":
+			tags.Album = tagText(data)
+		case "TPE2":
+			tags.AlbumArtist = tagText(data)
+		case "TPOS":
+			tags.Disc = tagNumber(tagText(data))
+		case "TRCK":
+			tags.Track = tagNumber(tagText(data))
 		case "APIC":
 			if len(data) < 4 {
 				continue
@@ -163,28 +224,26 @@ func id3Tags(r io.Reader, version byte, tags *TrackTags) {
 	}
 }
 
-func flacTags(r io.Reader, tags *TrackTags) {
+func flacTags(r io.Reader, tags *tagReader) {
 	var header [4]byte
 	for range 128 {
 		if _, err := io.ReadFull(r, header[:]); err != nil {
 			return
 		}
 		size := int64(header[1])<<16 | int64(header[2])<<8 | int64(header[3])
-		switch header[0] & 127 {
-		case 4, 6:
+		kind := header[0] & 127
+		if kind == 4 || (kind == 6 && tags.readCover) {
 			data := make([]byte, size)
 			if _, err := io.ReadFull(r, data); err != nil {
 				return
 			}
-			if header[0]&127 == 4 {
+			if kind == 4 {
 				vorbisTags(data, tags)
 			} else if cover := flacPicture(data); len(cover) > 0 && (len(tags.Cover) == 0 || binary.BigEndian.Uint32(data) == 3) {
 				tags.Cover = cover
 			}
-		default:
-			if _, err := io.CopyN(io.Discard, r, size); err != nil {
-				return
-			}
+		} else if _, err := io.CopyN(io.Discard, r, size); err != nil {
+			return
 		}
 		if header[0]&128 != 0 {
 			return
@@ -217,7 +276,7 @@ func flacPicture(data []byte) []byte {
 	return data[20 : 20+n]
 }
 
-func vorbisTags(data []byte, tags *TrackTags) {
+func vorbisTags(data []byte, tags *tagReader) {
 	get := func() []byte {
 		if len(data) < 4 {
 			return nil
@@ -250,8 +309,22 @@ func vorbisTags(data []byte, tags *TrackTags) {
 			if len(value) <= 16<<10 {
 				tags.Artist = strings.TrimSpace(string(value))
 			}
+		case "ALBUM", "ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "DISCNUMBER", "TRACKNUMBER":
+			if len(value) <= 16<<10 {
+				text := strings.TrimSpace(string(value))
+				switch strings.ToUpper(string(key)) {
+				case "ALBUM":
+					tags.Album = text
+				case "ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST":
+					tags.AlbumArtist = text
+				case "DISCNUMBER":
+					tags.Disc = tagNumber(text)
+				case "TRACKNUMBER":
+					tags.Track = tagNumber(text)
+				}
+			}
 		case "METADATA_BLOCK_PICTURE":
-			if len(tags.Cover) == 0 {
+			if tags.readCover && len(tags.Cover) == 0 {
 				if picture, err := base64.StdEncoding.DecodeString(string(value)); err == nil {
 					tags.Cover = flacPicture(picture)
 				}
@@ -260,7 +333,7 @@ func vorbisTags(data []byte, tags *TrackTags) {
 	}
 }
 
-func oggTags(r io.Reader, tags *TrackTags) {
+func oggTags(r io.Reader, tags *tagReader) {
 	var packet []byte
 	var page [27]byte
 	var table [255]byte
@@ -290,7 +363,7 @@ func oggTags(r io.Reader, tags *TrackTags) {
 }
 
 // mp4Tags follows metadata boxes, skipping the audio data by offset.
-func mp4Tags(r io.ReaderAt, start, end int64, depth int, field string, tags *TrackTags) {
+func mp4Tags(r io.ReaderAt, start, end int64, depth int, field string, tags *tagReader) {
 	if depth >= 7 {
 		return
 	}
@@ -327,8 +400,12 @@ func mp4Tags(r io.ReaderAt, start, end int64, depth int, field string, tags *Tra
 				body += 4
 			}
 			mp4Tags(r, body, limit, depth+1, "", tags)
-		case "\xa9nam", "\xa9ART", "aART", "covr":
+		case "\xa9nam", "\xa9ART", "\xa9alb", "aART", "disk", "trkn":
 			mp4Tags(r, body, limit, depth+1, kind, tags)
+		case "covr":
+			if tags.readCover {
+				mp4Tags(r, body, limit, depth+1, kind, tags)
+			}
 		case "data":
 			n := limit - body - 8 // data type and locale
 			if field != "" && n > 0 && (n <= 16<<10 || (field == "covr" && n <= maxTagBytes)) {
@@ -344,8 +421,17 @@ func mp4Tags(r io.ReaderAt, start, end int64, depth int, field string, tags *Tra
 					case "\xa9ART":
 						tags.Artist = strings.TrimSpace(string(value))
 					case "aART":
-						if tags.Artist == "" {
-							tags.Artist = strings.TrimSpace(string(value))
+						tags.AlbumArtist = strings.TrimSpace(string(value))
+					case "\xa9alb":
+						tags.Album = strings.TrimSpace(string(value))
+					case "disk", "trkn":
+						if len(value) >= 4 {
+							number := int(binary.BigEndian.Uint16(value[2:4]))
+							if field == "disk" {
+								tags.Disc = number
+							} else {
+								tags.Track = number
+							}
 						}
 					}
 				}
@@ -355,20 +441,27 @@ func mp4Tags(r io.ReaderAt, start, end int64, depth int, field string, tags *Tra
 	}
 }
 
-func waveTags(r io.ReaderAt, end int64, tags *TrackTags) {
+func waveTags(r io.ReaderAt, end int64, tags *tagReader) {
 	start := int64(12)
+	embedded := tagReader{readCover: tags.readCover}
 	for range 256 {
 		if end-start < 8 {
-			return
+			break
 		}
 		var h [8]byte
 		if _, err := r.ReadAt(h[:], start); err != nil {
-			return
+			break
 		}
 		size := int64(binary.LittleEndian.Uint32(h[4:]))
 		body := start + 8
 		if size > end-body {
-			return
+			break
+		}
+		if size >= 10 && strings.EqualFold(string(h[:4]), "id3 ") {
+			var head [10]byte
+			if _, err := r.ReadAt(head[:], body); err == nil {
+				readID3Frames(r, body, body+size, head[:], &embedded)
+			}
 		}
 		if string(h[:4]) == "LIST" && size >= 4 && size <= 256<<10 {
 			data := make([]byte, size)
@@ -384,6 +477,10 @@ func waveTags(r io.ReaderAt, end int64, tags *TrackTags) {
 						tags.Title = value
 					case "IART":
 						tags.Artist = value
+					case "IPRD":
+						tags.Album = value
+					case "ITRK", "IPRT":
+						tags.Track = tagNumber(value)
 					}
 					data = data[8+n+n%2:]
 				}
@@ -391,4 +488,18 @@ func waveTags(r io.ReaderAt, end int64, tags *TrackTags) {
 		}
 		start = body + size + size%2
 	}
+	if embedded.Title != "" {
+		tags.Title = embedded.Title
+	}
+	if embedded.Artist != "" {
+		tags.Artist = embedded.Artist
+	}
+	if embedded.Album != "" {
+		tags.Album = embedded.Album
+	}
+	tags.AlbumArtist, tags.Disc = embedded.AlbumArtist, embedded.Disc
+	if embedded.Track > 0 {
+		tags.Track = embedded.Track
+	}
+	tags.Cover = embedded.Cover
 }

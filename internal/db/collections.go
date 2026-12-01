@@ -10,6 +10,12 @@ func (db *DB) Collections() (map[string]bool, []Playlist, error) {
 	for _, schema := range []string{
 		`CREATE TABLE IF NOT EXISTS favorites (path TEXT PRIMARY KEY NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS playlists (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)`,
+		`CREATE TABLE IF NOT EXISTS playlist_id_sequence (
+			singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+			last_id INTEGER NOT NULL
+		)`,
+		`INSERT OR IGNORE INTO playlist_id_sequence (singleton, last_id)
+			SELECT 1, COALESCE(MAX(id), 0) FROM playlists`,
 		`CREATE TABLE IF NOT EXISTS playlist_songs (
 			playlist_id INTEGER NOT NULL REFERENCES playlists(id),
 			path TEXT NOT NULL,
@@ -65,6 +71,31 @@ func (db *DB) AddPlaylistSong(id int64, path string) error {
 	return err
 }
 
+func (db *DB) RemovePlaylistSong(id int64, path string) error {
+	_, err := db.Exec(`DELETE FROM playlist_songs WHERE playlist_id = ? AND path = ?`, id, path)
+	return err
+}
+
+func (db *DB) RenamePlaylist(id int64, name string) error {
+	_, err := db.Exec(`UPDATE playlists SET name = ? WHERE id = ?`, name, id)
+	return err
+}
+
+func (db *DB) DeletePlaylist(id int64) error {
+	tx, err := db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM playlist_songs WHERE playlist_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM playlists WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (db *DB) CreatePlaylist(name, firstSong string) (Playlist, error) {
 	tx, err := db.Beginx()
 	if err != nil {
@@ -72,7 +103,12 @@ func (db *DB) CreatePlaylist(name, firstSong string) (Playlist, error) {
 	}
 	defer tx.Rollback()
 	playlist := Playlist{Name: name}
-	if err := tx.Get(&playlist.ID, `INSERT INTO playlists (name) VALUES (?) RETURNING id`, name); err != nil {
+	if err := tx.Get(&playlist.ID, `UPDATE playlist_id_sequence
+		SET last_id = MAX(last_id, (SELECT COALESCE(MAX(id), 0) FROM playlists)) + 1
+		WHERE singleton = 1 RETURNING last_id`); err != nil {
+		return Playlist{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO playlists (id, name) VALUES (?, ?)`, playlist.ID, name); err != nil {
 		return Playlist{}, err
 	}
 	if firstSong != "" {

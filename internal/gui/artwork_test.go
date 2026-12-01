@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/kamiertop/ktm/internal/db"
+	"github.com/kamiertop/ktm/internal/library"
 )
 
 func TestTrackCoverPrefersEmbeddedArt(t *testing.T) {
@@ -50,5 +52,42 @@ func TestTrackCoverPrefersEmbeddedArt(t *testing.T) {
 	}
 	if width, _ := ui.ImageSize(loadTrackCover(track)); width != 24 {
 		t.Fatalf("embedded cover width = %v, want 24", width)
+	}
+	withoutCover := filepath.Join(t.TempDir(), "first.mp3")
+	if err := os.WriteFile(withoutCover, sample, 0600); err != nil {
+		t.Fatal(err)
+	}
+	covers, err := scanGroupCovers(t.Context(), []library.Artist{{Key: "artist", Songs: []string{withoutCover, track}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thumbnail := covers[db.GroupCoverKey{Page: routeArtists, Group: "artist"}]
+	if width, _ := ui.ImageSize(decodeCover(thumbnail, groupCoverSize)); width != 24 {
+		t.Fatalf("group cover width = %v, want the second track's embedded cover", width)
+	}
+}
+
+func TestArtworkDirectoryIndexCachesMisses(t *testing.T) {
+	dir := t.TempDir()
+	index := make(artworkIndex)
+	index.visit(filepath.Join(dir, "first.mp3"), nil, func([]byte) bool {
+		t.Fatal("unexpected artwork in an empty directory")
+		return false
+	})
+	if err := os.WriteFile(filepath.Join(dir, "Σ.PNG"), []byte("example image"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	track := filepath.Join(dir, "ς.mp3")
+	index.visit(track, nil, func([]byte) bool {
+		t.Fatal("the directory index re-read a cached directory")
+		return false
+	})
+	var found bool
+	make(artworkIndex).visit(track, nil, func([]byte) bool {
+		found = true
+		return true
+	})
+	if !found {
+		t.Fatal("a fresh scan did not find the case-insensitive sidecar")
 	}
 }

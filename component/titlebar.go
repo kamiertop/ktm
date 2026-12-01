@@ -1,40 +1,71 @@
 package component
 
 import (
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
-func TitleBar(c *ui.Context, window *mygo.Window, before ...func(*ui.Context)) {
+type titleBarWindow interface {
+	IsMaximized() bool
+	Minimize()
+	ToggleMaximize()
+	Close()
+}
+
+const titleBarButtonSize = 32
+const titleBarGap = 4
+
+func TitleBar(c *ui.Context, window titleBarWindow, router *ui.Router, center func(*ui.Context), before ...func(*ui.Context)) {
 	maximizeIcon := lucide.Square
 	if window.IsMaximized() {
 		maximizeIcon = lucide.Copy
 	}
+	sideWidth := float32((3+len(before))*(titleBarButtonSize+titleBarGap) - titleBarGap)
 
 	ui.Row(c).
 		Height(44).
 		Shrink(0).
 		AlignItems(ui.Center).
-		Padding(0, 6, 0, 14).
-		Gap(4).
+		PaddingX(10).
 		Children(func() {
-			ui.Box(c).Grow(1).Height(44).DragWindow()
-			// before 在窗口按钮左侧构建，如主题切换等自定义控件
-			for _, fn := range before {
-				fn(c)
-			}
-			titleBarButton(c.Key("minimize"), lucide.Minus, window.Minimize)
-			titleBarButton(c.Key("maximize"), maximizeIcon, window.ToggleMaximize).MaximizeButton()
-			titleBarButton(c.Key("close"), lucide.X, window.Close)
+			ui.Row(c.Key("titlebar-history")).Width(sideWidth).Height(44).Shrink(0).
+				Gap(titleBarGap).AlignItems(ui.Center).Children(func() {
+				historyButton(c.Key("back"), "返回", lucide.ArrowLeft, router.CanGoBack(), router.Back)
+				historyButton(c.Key("forward"), "前进", lucide.ArrowRight, router.CanGoForward(), router.Forward)
+				ui.Box(c).Grow(1).FillHeight().DragWindow()
+			})
+			ui.Row(c.Key("titlebar-center")).Grow(1).MinWidth(0).Height(44).PaddingX(8).
+				AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Width(0).Grow(1).FillHeight().DragWindow()
+				if center != nil {
+					center(c)
+				}
+				ui.Box(c).Width(0).Grow(1).FillHeight().DragWindow()
+			})
+			ui.Row(c.Key("titlebar-window-controls")).Width(sideWidth).Shrink(0).
+				Gap(titleBarGap).AlignItems(ui.Center).Children(func() {
+				for _, fn := range before {
+					fn(c)
+				}
+				titleBarButton(c.Key("minimize"), lucide.Minus, window.Minimize)
+				titleBarButton(c.Key("maximize"), maximizeIcon, window.ToggleMaximize).MaximizeButton()
+				titleBarButton(c.Key("close"), lucide.X, window.Close)
+			})
 		})
+}
+
+func historyButton(c *ui.Context, label string, icon Icon, enabled bool, action func()) {
+	button := titleBarButton(c, icon, action).Shrink(0).Label(label).Tooltip(label).Disabled(!enabled)
+	if !enabled {
+		button.Opacity(.4)
+	}
 }
 
 type Icon = func() *ui.SVG
 
 func titleBarButton(c *ui.Context, icon Icon, action func()) ui.Element {
-	button := ui.ButtonBase(c).Size(32, 32).Radius(6).Center()
+	button := ui.ButtonBase(c).Size(titleBarButtonSize, titleBarButtonSize).Radius(6).Center()
 	if button.Hovered() {
 		button.Background(c.Theme().SurfaceHover)
 	}

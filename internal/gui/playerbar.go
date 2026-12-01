@@ -81,7 +81,7 @@ func (a *App) playerControls(c *ui.Context) {
 			icon, label = lucide.Pause, "暂停"
 		}
 		a.playerButton(c, "play", icon, label, playerPrimary, a.track == "" && len(a.songs) == 0, a.togglePlayback)
-		a.playerButton(c, "next", lucide.SkipForward, "下一首", playerQuiet, next == "", func() { a.playSong(next) })
+		a.playerButton(c, "next", lucide.SkipForward, "下一首", playerQuiet, next == "", func() { a.playFollowing(false) })
 		ui.Row(c).Gap(1).Padding(2).Radius(20).Background(t.Surface).Border(1, t.Border).
 			AlignItems(ui.Center).Children(func() {
 			empty := len(a.songs) == 0
@@ -226,7 +226,7 @@ func (a *App) seekTo(position time.Duration) {
 
 func (a *App) playerVolume(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).WidthPercent(18).MinWidth(70).MaxWidth(145).Shrink(0).
+	ui.Row(c).WidthPercent(18).MinWidth(90).MaxWidth(145).Shrink(0).
 		Justify(ui.End).Gap(7).AlignItems(ui.Center).Children(func() {
 		components.Icon(c, lucide.Volume2).Size(16, 16).Shrink(0).TextColor(t.TextMuted)
 		vol := float64(a.volume)
@@ -234,6 +234,7 @@ func (a *App) playerVolume(c *ui.Context) {
 		if s.Changed() {
 			a.setVolume(float32(vol))
 		}
+		a.playQueueButton(c)
 	})
 }
 

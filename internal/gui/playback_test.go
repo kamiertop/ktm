@@ -2,6 +2,8 @@ package gui
 
 import (
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -42,6 +44,40 @@ func TestPlaybackRequestsWhileOpening(t *testing.T) {
 	a.selectOutput("native/usb")
 	if !a.opening || a.cfg.OutputDevice != systemOutput {
 		t.Fatalf("an overlapping request changed playback state: opening=%t, output=%q", a.opening, a.cfg.OutputDevice)
+	}
+}
+
+func TestPlaybackSkipsMissingAndInvalidTracks(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.mp3")
+	corrupt := filepath.Join(dir, "corrupt.mp3")
+	if err := os.WriteFile(corrupt, []byte("not an MP3"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{
+		cfg: config.Default(), track: "first",
+		playbackSource: []string{"first", corrupt, "valid"},
+		upNext:         []string{missing, corrupt},
+	}
+	paths := a.followingTracks(true)
+	if !slices.Equal(paths, []string{missing, corrupt, "valid"}) {
+		t.Fatalf("fallback playback order = %q", paths)
+	}
+	valid := &sound.Player{}
+	var tried []string
+	open := func(path string) (*sound.Player, error) {
+		tried = append(tried, path)
+		if path == "valid" {
+			return valid, nil
+		}
+		return sound.OpenAt(path, systemOutput, 0, 0)
+	}
+	path, player, skipped, err := openFirstTrack(paths, open)
+	if err != nil || path != "valid" || player != valid || skipped != 2 || !slices.Equal(tried, paths) {
+		t.Fatalf("resolved %q after %d skips, attempted %q (%v)", path, skipped, tried, err)
+	}
+	if _, player, skipped, err := openFirstTrack(paths[:2], open); err == nil || player != nil || skipped != 2 {
+		t.Fatalf("all-invalid queue: skipped %d, error %v", skipped, err)
 	}
 }
 
