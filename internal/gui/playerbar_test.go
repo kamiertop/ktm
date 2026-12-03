@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kamiertop/ktm/internal/config"
 	"github.com/kamiertop/ktm/internal/sound"
+	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
 func TestPlayerBarDoesNotFlashWhileChangingTracks(t *testing.T) {
@@ -32,6 +33,30 @@ func TestPlayerBarDoesNotFlashWhileChangingTracks(t *testing.T) {
 	tester.Frame()
 	if !slices.Equal(before, tester.Image().Pix) {
 		t.Fatal("the old track disappeared before the next one was ready")
+	}
+}
+
+func TestPlayerButtonSpaceShowsPressAndClicksOnRelease(t *testing.T) {
+	a := &App{}
+	clicks := 0
+	tester := ui.NewTester(func(c *ui.Context) {
+		a.playerButton(c, "play", lucide.Play, "播放", playerPrimary, false, func() { clicks++ })
+	}, 100, 60)
+	tester.Key(0, ui.KeyTab)
+	button, ok := tester.Find("播放")
+	if !ok || !tester.Focused("播放") {
+		t.Fatal("Tab should focus the play button")
+	}
+	x, y := int(button.X)+8, int(button.Y+button.H/2)
+	before := tester.Image().At(x, y)
+	tester.KeyDown(ui.KeySpace)
+	tester.KeyRepeat(0, ui.KeySpace)
+	if clicks != 0 || tester.Image().At(x, y) == before {
+		t.Fatal("holding Space should show the pressed color without clicking")
+	}
+	tester.KeyUp(ui.KeySpace)
+	if clicks != 1 || tester.Image().At(x, y) != before {
+		t.Fatal("releasing Space should click once and restore the button color")
 	}
 }
 

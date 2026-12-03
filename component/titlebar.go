@@ -17,9 +17,9 @@ const titleBarButtonSize = 32
 const titleBarGap = 4
 
 func TitleBar(c *ui.Context, window titleBarWindow, router *ui.Router, center func(*ui.Context), before ...func(*ui.Context)) {
-	maximizeIcon := lucide.Square
+	maximizeIcon, maximizeLabel := lucide.Square, "最大化"
 	if window.IsMaximized() {
-		maximizeIcon = lucide.Copy
+		maximizeIcon, maximizeLabel = lucide.Copy, "还原窗口"
 	}
 	sideWidth := float32((3+len(before))*(titleBarButtonSize+titleBarGap) - titleBarGap)
 
@@ -48,25 +48,28 @@ func TitleBar(c *ui.Context, window titleBarWindow, router *ui.Router, center fu
 				for _, fn := range before {
 					fn(c)
 				}
-				titleBarButton(c.Key("minimize"), lucide.Minus, window.Minimize)
-				titleBarButton(c.Key("maximize"), maximizeIcon, window.ToggleMaximize).MaximizeButton()
-				titleBarButton(c.Key("close"), lucide.X, window.Close)
+				titleBarButton(c.Key("minimize"), "最小化", lucide.Minus, false, window.Minimize)
+				titleBarButton(c.Key("maximize"), maximizeLabel, maximizeIcon, false, window.ToggleMaximize).MaximizeButton()
+				titleBarButton(c.Key("close"), "关闭窗口", lucide.X, false, window.Close)
 			})
 		})
 }
 
 func historyButton(c *ui.Context, label string, icon Icon, enabled bool, action func()) {
-	button := titleBarButton(c, icon, action).Shrink(0).Label(label).Tooltip(label).Disabled(!enabled)
-	if !enabled {
-		button.Opacity(.4)
-	}
+	titleBarButton(c, label, icon, !enabled, action)
 }
 
 type Icon = func() *ui.SVG
 
-func titleBarButton(c *ui.Context, icon Icon, action func()) ui.Element {
-	button := ui.ButtonBase(c).Size(titleBarButtonSize, titleBarButtonSize).Radius(6).Center()
-	if button.Hovered() {
+func titleBarButton(c *ui.Context, label string, icon Icon, disabled bool, action func()) ui.Element {
+	button := ui.ButtonBase(c).Size(titleBarButtonSize, titleBarButtonSize).Radius(6).
+		Center().Label(label).Tooltip(label).Disabled(disabled)
+	switch {
+	case disabled:
+		button.Opacity(.4)
+	case button.Pressed():
+		button.Background(c.Theme().SurfacePressed)
+	case button.Hovered():
 		button.Background(c.Theme().SurfaceHover)
 	}
 	button.Children(func() {

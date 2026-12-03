@@ -125,15 +125,24 @@ func (a *App) playerButton(c *ui.Context, key string, icon func() *ui.SVG, label
 	switch {
 	case style == playerPrimary:
 		bg := t.Accent
-		if b.Hovered() {
+		switch {
+		case b.Pressed():
+			bg = t.AccentPressed
+		case !disabled && b.Hovered():
 			bg = t.AccentHover
 		}
 		b.Background(bg)
 		color = t.AccentText
 	case style == playerSelected:
-		b.Background(t.Accent.Alpha(.16))
+		bg := t.Accent.Alpha(.16)
+		if b.Pressed() {
+			bg = t.Accent.Alpha(.26)
+		}
+		b.Background(bg)
 		color = t.Accent
-	case b.Hovered():
+	case b.Pressed():
+		b.Background(t.SurfacePressed)
+	case !disabled && b.Hovered():
 		b.Background(t.SurfaceHover)
 	}
 	if disabled {
