@@ -7,11 +7,12 @@ import (
 	"image"
 	"image/jpeg"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kamiertop/ktm/internal/db"
 	"github.com/kamiertop/ktm/internal/library"
 	"github.com/kamiertop/ktm/internal/sound"
-	"github.com/oneo-me/onevra/source/components"
+
 	"golang.org/x/image/draw"
 )
 
@@ -109,10 +110,10 @@ func (a *App) groupCover(page, group string) *ui.Bitmap {
 	return bitmap
 }
 
-func groupArtwork(c *ui.Context, cover *ui.Bitmap, icon func() *ui.SVG, iconSize float32) {
+func groupArtwork(cover *ui.Bitmap, icon func() *ui.SVG, iconSize float32) {
 	if cover != nil {
-		ui.Image(c, cover).Fill().Fit(ui.Cover)
+		ui.Image(cover).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 		return
 	}
-	components.Icon(c, icon).Size(iconSize, iconSize).TextColor(c.Theme().Accent)
+	ui.Icon(icon).Style(s.Width(iconSize), s.Height(iconSize)).Style(s.TextColor(s.Palette.Accent))
 }

@@ -2,93 +2,83 @@ package gui
 
 import (
 	"fmt"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/kamiertop/ktm/assets/lucide"
 )
 
 // pageHeader 页面顶栏：标题、副标题和右侧操作区。
-func (a *App) pageHeader(c *ui.Context, title, subtitle string, actions func()) {
-	t := c.Theme()
-	ui.Column(c).
-		FillWidth().
-		Shrink(0).
-		Padding(24, 28, 12, 28).
-		Gap(4).
+func (a *App) pageHeader(title, subtitle string, actions func()) {
+	ui.Column().
+		Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(24, 28, 12, 28), s.Gap(4)).
 		Children(func() {
-			ui.Row(c).
-				FillWidth().
-				AlignItems(ui.Center).
-				Gap(12).
+			ui.Row().
+				Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).
 				Children(func() {
-					ui.Text(c, title).Grow(1).MinWidth(0).SingleLine().FontSize(22).FontWeight(700)
+					ui.Text(title).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(22), s.FontWeight(700))
 					if actions != nil {
 						actions()
 					}
 				})
 			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(subtitle).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 }
 
 // emptyState 居中的空状态提示，可选一个操作按钮。
-func emptyState(c *ui.Context, icon func() *ui.SVG, title, desc string, action string, onAction func()) {
-	t := c.Theme()
-	ui.Box(c.Key("empty")).
-		Grow(1).
-		Center().
+func emptyState(icon func() *ui.SVG, title, desc string, action string, onAction func()) {
+	ui.Box().Key("empty").
+		Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).
 		Children(func() {
-			ui.Column(c).
-				AlignItems(ui.Center).
-				Gap(6).
+			ui.Column().
+				Style(s.Align(s.Center), s.Gap(6)).
 				Children(func() {
-					components.Icon(c, icon).Size(44, 44).TextColor(t.TextMuted).Opacity(0.55)
-					ui.Text(c, title).FontSize(15).FontWeight(600)
+					ui.Icon(icon).Style(s.Width(44), s.Height(44)).Style(s.TextColor(s.Palette.TextMuted)).Style(s.Opacity(0.55))
+					ui.Text(title).Style(s.FontSize(15), s.FontWeight(600))
 					if desc != "" {
-						ui.Text(c, desc).FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.5)
+						ui.Text(desc).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted), s.LineHeight(1.5))
 					}
 					if action != "" {
-						ui.Box(c).Height(8)
-						components.Button(c, action, components.ButtonSecondary).OnClick(onAction)
+						ui.Box().Style(s.Height(8))
+						ui.Button(action).OnClick(onAction)
 					}
 				})
 		})
 }
 
 // pageFrame 页面的整体骨架：顶栏 + 内容区。
-func (a *App) pageFrame(c *ui.Context, title, subtitle string, actions func(), body func()) {
-	ui.Column(c).Fill().Children(func() {
-		a.pageHeader(c, title, subtitle, actions)
-		ui.Box(c.Key("body")).Grow(1).Shrink(1).FillWidth().Children(body)
+func (a *App) pageFrame(title, subtitle string, actions func(), body func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.pageHeader(title, subtitle, actions)
+		ui.Box().Key("body").Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill)).Children(body)
 	})
 }
 
 // pageHome 显示曲库引导或快捷入口。
-func (a *App) pageHome(c *ui.Context) {
+func (a *App) pageHome() {
 	if len(a.songs) == 0 {
-		a.emptyLibrary(c, true)
+		a.emptyLibrary(true)
 		return
 	}
-	ui.Scroll(c).Fill().Padding(24, 28).Children(func() {
-		ui.Column(c).Gap(24).FillWidth().Children(func() {
-			ui.Row(c).FillWidth().Gap(12).Children(func() {
-				a.entryCard(c, lucide.AudioLines, "歌曲库", fmt.Sprintf("查看 %d 首歌曲", len(a.songs)), routeSongs)
-				a.entryCard(c, lucide.ListMusic, "歌单", "浏览与整理", routePlaylists)
-				a.entryCard(c, lucide.Heart, "我喜欢", "已收藏的歌曲", routeFavorites)
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24, 28)).Children(func() {
+		ui.Column().Style(s.Gap(24), s.Width(s.Fill)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+				a.entryCard(lucide.AudioLines, "歌曲库", fmt.Sprintf("查看 %d 首歌曲", len(a.songs)), routeSongs)
+				a.entryCard(lucide.ListMusic, "歌单", "浏览与整理", routePlaylists)
+				a.entryCard(lucide.Heart, "我喜欢", "已收藏的歌曲", routeFavorites)
 			})
 			if len(a.homeTracks) > 0 {
-				a.homeCoverCollage(c)
+				a.homeCoverCollage()
 			}
 		})
 	})
 }
 
-func (a *App) emptyLibrary(c *ui.Context, allowRescan bool) {
+func (a *App) emptyLibrary(allowRescan bool) {
 	if a.scanDone != nil {
-		emptyState(c, lucide.AudioLines, "正在扫描音乐目录", "", "", nil)
+		emptyState(lucide.AudioLines, "正在扫描音乐目录", "", "", nil)
 		return
 	}
 
@@ -105,20 +95,19 @@ func (a *App) emptyLibrary(c *ui.Context, allowRescan bool) {
 			}
 		}
 	}
-	t := c.Theme()
-	ui.Box(c.Key("empty-library")).Fill().Padding(24).Center().Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(440).Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(64, 64).Radius(18).Background(t.Accent.Alpha(0.12)).Center().Children(func() {
-				components.Icon(c, lucide.FolderOpen).Size(28, 28).TextColor(t.Accent)
+
+	ui.Box().Key("empty-library").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(440), s.Gap(14), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(64), s.Height(64), s.Radius(18), s.Background(s.Palette.Accent.Alpha(0.12)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Icon(lucide.FolderOpen).Style(s.Width(28), s.Height(28)).Style(s.TextColor(s.Palette.Accent))
 			})
-			ui.Text(c, title).FontSize(32).FontWeight(750).TextAlign(ui.Center)
-			ui.Text(c, description).FillWidth().TextAlign(ui.Center).
-				FontSize(17).FontWeight(500).LineHeight(1.45).TextColor(t.TextMuted)
-			ui.Row(c).Gap(8).Padding(6, 0, 0, 0).Children(func() {
-				a.addMusicDirButton(c, "选择音乐目录", components.ButtonPrimary).
-					FontSize(16).FontWeight(650).MinHeight(42)
+			ui.Text(title).Style(s.FontSize(32), s.FontWeight(750), s.TextAlign(s.Center))
+			ui.Text(description).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(17), s.FontWeight(500), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
+			ui.Row().Style(s.Gap(8), s.Padding(6, 0, 0, 0)).Children(func() {
+				a.addMusicDirButton("选择音乐目录", ui.PrimaryButton[string]).
+					Style(s.FontSize(16), s.FontWeight(650), s.MinHeight(42))
 				if hasDirs && allowRescan {
-					a.scanLibraryButton(c)
+					a.scanLibraryButton()
 				}
 			})
 		})
@@ -126,43 +115,32 @@ func (a *App) emptyLibrary(c *ui.Context, allowRescan bool) {
 }
 
 // entryCard 首页的快捷入口卡片。
-func (a *App) entryCard(c *ui.Context, icon func() *ui.SVG, title, desc, path string) {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(title)).
-		Width(0).
-		Grow(1).
-		MinWidth(0).
-		Height(76).
-		PaddingX(12).
-		Gap(10).
-		Radius(12).
-		AlignItems(ui.Center).
+func (a *App) entryCard(icon func() *ui.SVG, title, desc, path string) {
+	b := ui.ButtonBase().Key(title).
+		Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Height(76), s.Padding(0, 12, 0, 12), s.Gap(10), s.Radius(12), s.Align(s.Center)).
 		FocusRing(false).
 		Label(title)
 
-	bg := t.Surface
-	if b.Hovered() {
-		bg = t.SurfaceHover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+	bg := s.Palette.Surface
+
+	b.Style(s.Hover(s.Background(s.Palette.SurfaceHover)))
+
+	b.Style(s.Background(bg))
 
 	b.Children(func() {
-		ui.Box(c).
-			Size(36, 36).
-			Shrink(0).
-			Radius(9).
-			Background(t.Accent.Alpha(0.12)).
-			Center().
+		ui.Box().
+			Style(s.Width(36), s.Height(36), s.NoShrink(true), s.Radius(9), s.Background(s.Palette.Accent.Alpha(0.12)), s.Align(s.Center), s.Justify(s.Center)).
 			Children(func() {
-				components.Icon(c, icon).Size(18, 18).TextColor(t.Accent)
+				ui.Icon(icon).Style(s.Width(18), s.Height(18)).Style(s.TextColor(s.Palette.Accent))
 			})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, title).FontSize(15).FontWeight(650).SingleLine()
-			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3), s.Align(s.Start)).Children(func() {
+			ui.Text(title).Style(s.FontSize(15), s.FontWeight(650), s.SingleLine(true))
+			ui.Text(desc).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 	})
 
 	b.OnClick(func() {
+		defer a.refresh()
 		a.router.Push(path)
 	})
 }

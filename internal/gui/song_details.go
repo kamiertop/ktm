@@ -24,6 +24,7 @@ type songDetailEntry struct {
 }
 
 type songDetailsCache struct {
+	changed *ui.Signal[int]
 	items   map[string]*list.Element
 	recent  list.List
 	loading map[string]bool
@@ -43,39 +44,46 @@ func (c *songDetailsCache) remember(path string, details songDetails) {
 	}
 }
 
-func (a *App) detailsForSong(path string) songDetails {
+func (a *App) detailsForSong(path string) *ui.Memo[songDetails] {
 	if a.songDetails == nil {
 		a.songDetails = &songDetailsCache{
+			changed: ui.NewSignal(0),
 			items:   make(map[string]*list.Element),
 			loading: make(map[string]bool),
 		}
 	}
 	cache := a.songDetails
-	var details songDetails
-	// Virtualized views call this only for nearby rows. A completed read
-	// repaints the view, giving the next visible row a free slot.
-	if entry := cache.items[path]; entry != nil {
-		cache.recent.MoveToFront(entry)
-		details = entry.Value.(songDetailEntry).details
-	} else if a.window != nil && !a.quitting && len(cache.loading) < songDetailsWorkers && !cache.loading[path] {
-		cache.loading[path] = true
-		go func() {
-			loaded := songDetails{cover: loadTrackCoverScaled(path, 320), duration: sound.TrackDuration(path)}
-			a.post(func() {
-				if a.songDetails == cache {
-					delete(cache.loading, path)
-					cache.remember(path, loaded)
-				}
-			})
-		}()
-	}
-	if a.track == path {
-		if a.trackCover != nil {
-			details.cover = a.trackCover
+	return ui.NewMemo(func() songDetails {
+		var details songDetails
+		// Virtualized views call this only for nearby rows. A completed read
+		// repaints the view, giving the next visible row a free slot.
+		if entry := cache.items[path]; entry != nil {
+			cache.recent.MoveToFront(entry)
+			details = entry.Value.(songDetailEntry).details
+		} else if a.window != nil && !a.quitting {
+			cache.changed.Get()
+			if len(cache.loading) < songDetailsWorkers && !cache.loading[path] {
+				cache.loading[path] = true
+				go func() {
+					loaded := songDetails{cover: loadTrackCoverScaled(path, 320), duration: sound.TrackDuration(path)}
+					a.window.Update(func() {
+						if a.songDetails == cache {
+							delete(cache.loading, path)
+							cache.remember(path, loaded)
+							cache.changed.Set(cache.changed.Peek() + 1)
+						}
+					})
+				}()
+			}
 		}
-		if a.duration > 0 {
-			details.duration = a.duration
+		if a.track == path {
+			if a.trackCover != nil {
+				details.cover = a.trackCover
+			}
+			if a.duration > 0 {
+				details.duration = a.duration
+			}
 		}
-	}
-	return details
+		return details
+	})
 }

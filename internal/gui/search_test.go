@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kamiertop/ktm/component"
 	"github.com/kamiertop/ktm/internal/db"
@@ -21,15 +22,15 @@ func TestTitleBarSearch(t *testing.T) {
 			"/music/001 moon.flac": {Title: "月亮", Artist: "夜色", Album: "夜色"},
 		}),
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.settingsShortcut(c)
-		ui.Column(c).Fill().Children(func() {
-			component.TitleBar(c, testTitleBarWindow{}, a.router, a.searchBar, func(c *ui.Context) {
-				ui.Box(c).Size(32, 32)
+	tester := ui.NewTester(a.reactive(func() {
+		a.settingsShortcut()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			component.TitleBar(testTitleBarWindow{}, a.router, a.searchBar, func() {
+				ui.Box().Style(s.Width(32), s.Height(32))
 			})
-			ui.Text(c, "当前页面")
+			ui.Text("当前页面")
 		})
-	}, 540, 520)
+	}), 540, 520)
 	tester.Key(ui.Ctrl, ui.KeyF)
 	if active, _ := tester.TextInputActive(); !active || a.search.open {
 		t.Fatal("Ctrl+F should focus an empty search without opening the popup")
@@ -47,7 +48,7 @@ func TestTitleBarSearch(t *testing.T) {
 	tester.Key(0, ui.KeyDown)
 	tester.Key(0, ui.KeyEnter)
 	if a.router.Path() != routeAlbums || a.router.Query("album") != "夜色\x00月光" || a.search.open {
-		t.Fatalf("keyboard selection did not open the album: %q", a.router.Location())
+		t.Fatalf("keyboard selection did not open the album: %q open=%t query=%q", a.router.Location(), a.search.open, a.router.Query("album"))
 	}
 
 	tester.Key(ui.Ctrl, ui.KeyF)
@@ -90,5 +91,77 @@ func TestTitleBarSearch(t *testing.T) {
 	}
 	if err := tester.Click("返回"); err != nil || a.router.Path() != routePlaylists {
 		t.Fatalf("settings shortcut did not preserve navigation history: %v", err)
+	}
+	if writes := tester.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("signal writes during construction: %v", writes)
+	}
+	if reads := tester.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if effects := tester.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
+	}
+	if memos := tester.DisposedMemos(); len(memos) > 0 {
+		t.Errorf("disposed memo reads: %v", memos)
+	}
+}
+
+func TestSearchKeyboardNavigationAndScrolling(t *testing.T) {
+	artists := make([]library.Artist, 10)
+	for i := range artists {
+		name := "夜色-" + string(rune('A'+i))
+		artists[i] = library.Artist{Key: name, Name: name}
+	}
+	a := &App{
+		router:  ui.NewRouter(routeSongs),
+		artists: artists,
+	}
+	tester := ui.NewTester(a.reactive(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			component.TitleBar(testTitleBarWindow{}, a.router, a.searchBar)
+			ui.Text("当前页面")
+		})
+	}), 540, 520)
+
+	tester.Key(ui.Ctrl, ui.KeyF)
+	tester.Type("夜色")
+	first, ok0 := tester.Find("夜色-A")
+	second, ok1 := tester.Find("夜色-B")
+	if !ok0 || !ok1 {
+		t.Fatalf("missing initial search rows: %v", tester.Texts())
+	}
+	sample := func(r ui.Rect) any { return tester.Image().At(int(r.X+r.W-4), int(r.Y+r.H/2)) }
+	selectedColor, unselectedColor := sample(first), sample(second)
+	if selectedColor == unselectedColor {
+		t.Fatal("selected first row should differ visually from unselected second row")
+	}
+
+	tester.Key(0, ui.KeyDown)
+	if sample(first) != unselectedColor || sample(second) != selectedColor {
+		t.Fatal("moving selection down should highlight the second row and clear the first")
+	}
+	for range 8 {
+		tester.Key(0, ui.KeyDown)
+	}
+	if a.search.selected != 9 || !tester.HasText("夜色-J") {
+		t.Fatalf("scrolling down did not reveal the last result: selected=%d texts=%v", a.search.selected, tester.Texts())
+	}
+	for range 9 {
+		tester.Key(0, ui.KeyUp)
+	}
+	if a.search.selected != 0 || !tester.HasText("夜色-A") {
+		t.Fatalf("scrolling up did not reveal the first result: selected=%d texts=%v", a.search.selected, tester.Texts())
+	}
+	if writes := tester.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("signal writes during construction: %v", writes)
+	}
+	if reads := tester.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if effects := tester.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
+	}
+	if memos := tester.DisposedMemos(); len(memos) > 0 {
+		t.Errorf("disposed memo reads: %v", memos)
 	}
 }

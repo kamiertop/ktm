@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kamiertop/ktm/assets/lucide"
 	"github.com/kamiertop/ktm/internal/db"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
 func (a *App) toggleFavorite(path string) {
@@ -118,7 +118,7 @@ func (a *App) removePlaylistSong(id int64, path string) {
 	a.playlists[i].Songs = slices.DeleteFunc(slices.Clone(a.playlists[i].Songs), func(song string) bool { return song == path })
 }
 
-func (a *App) playlistDeleteView(c *ui.Context) {
+func (a *App) playlistDeleteView() {
 	if !a.playlistDeleteDialog {
 		return
 	}
@@ -129,26 +129,26 @@ func (a *App) playlistDeleteView(c *ui.Context) {
 	}
 	playlist := a.playlists[i]
 	title := fmt.Sprintf("删除「%s」？", playlist.Name)
-	if ui.AlertDialog(c.Key("playlist-delete"), &a.playlistDeleteDialog, title,
-		"歌曲文件和喜欢状态会保留。", "取消", "确认删除") != 1 {
-		return
-	}
-	if err := a.db.DeletePlaylist(playlist.ID); err != nil {
-		slog.Error("delete playlist", "error", err)
-		a.notify("无法删除歌单")
-		return
-	}
-	a.playlists = slices.Delete(a.playlists, i, i+1)
-	a.search.stale = true
-	a.router.Replace(routePlaylists)
+
+	ui.AlertDialog(bound(&a.playlistDeleteDialog), title, "歌曲文件和喜欢状态会保留。", ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "确认删除", Destructive: true, OnClick: func() {
+		defer a.refresh()
+		a.playlistDeleteDialog = false
+		if err := a.db.DeletePlaylist(playlist.ID); err != nil {
+			slog.Error("delete playlist", "error", err)
+			a.notify("无法删除歌单")
+			return
+		}
+		a.playlists = slices.Delete(a.playlists, i, i+1)
+		a.search.stale = true
+		a.router.Replace(routePlaylists)
+	}})
 }
 
-func (a *App) playlistDialogView(c *ui.Context) {
-	t := c.Theme()
-	ui.DialogBase(c.Key("playlist-dialog"), &a.playlistDialog, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, .32))
-		panel.Width(420).Padding(22).Gap(12).Radius(16).Background(t.Surface).
-			Border(1, t.Border).Shadow(0, 14, 40, 0, ui.RGBA(0, 0, 0, .20))
+func (a *App) playlistDialogView() {
+	ui.DialogBase(bound(&a.playlistDialog), func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, .32)))
+
+		panel.Style(s.Width(420), s.Padding(22), s.Gap(12), s.Radius(16), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 14, Blur: 40, Color: s.RGBA(0, 0, 0, .2)}))
 		title, create := "新建歌单", "创建歌单"
 		if a.editingPlaylist != 0 {
 			title, create = "重命名歌单", "保存名称"
@@ -156,121 +156,127 @@ func (a *App) playlistDialogView(c *ui.Context) {
 		if a.playlistSong != "" {
 			title, create = "添加到歌单", "新建并添加"
 		}
-		ui.Text(c, title).FontSize(21).FontWeight(700)
+		ui.Text(title).Style(s.FontSize(21), s.FontWeight(700))
+
 		if a.playlistSong != "" {
-			ui.Text(c, songTitle(a.playlistSong)).SingleLine().FontSize(13).TextColor(t.TextMuted)
+			ui.Text(songTitle(a.playlistSong)).Style(s.SingleLine(true), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 			if len(a.playlists) > 0 {
-				ui.List(c.Key("playlist-options"), nil, len(a.playlists)).
-					FillWidth().Height(float32(min(5, len(a.playlists))) * 38).
-					ItemKey(func(i int) any { return a.playlists[i].ID }).
-					Rows(func(row ui.ListRow) {
-						playlist := a.playlists[row.Index]
-						added := slices.Contains(playlist.Songs, a.playlistSong)
-						detail := fmt.Sprintf("%d 首", len(playlist.Songs))
-						if added {
-							detail = "已添加"
-						}
-						collectionRow(row.Context, playlist.Name, detail, added, func() {
-							a.addSongToPlaylist(playlist.ID)
-						})
+				ui.List(a.playlists, func(v db.Playlist) int64 { return v.ID }, func(item db.Playlist, row ui.ListRow) {
+					playlist := item
+					added := slices.Contains(playlist.Songs, a.playlistSong)
+					detail := fmt.Sprintf("%d 首", len(playlist.Songs))
+					if added {
+						detail = "已添加"
+					}
+
+					collectionRow(playlist.Name, detail, added, func() {
+						a.addSongToPlaylist(playlist.ID)
+						a.refresh()
 					})
+				}).Key("playlist-options").Style(s.Width(s.Fill), s.Height(float32(min(5, len(a.playlists)))*38))
 			}
 		}
-		ui.TextInput(c.Key("playlist-name"), &a.playlistName).FillWidth().Label("歌单名称").
-			Placeholder("输入新歌单名称").AutoFocus().OnSubmit(a.savePlaylist)
+
+		name := bound(&a.playlistName)
+		ui.TextInput(name).
+			Placeholder("输入新歌单名称").OnSubmit(a.action(a.savePlaylist)).Key("playlist-name").Style(s.Width(s.Fill)).Label("歌单名称").
+			AutoFocus()
+
 		if a.playlistError != "" {
-			ui.Text(c, a.playlistError).FontSize(12).TextColor(ui.Hex("#D64560"))
+			ui.Text(a.playlistError).Style(s.FontSize(12), s.TextColor(s.Hex("#D64560")))
 		}
-		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-			components.Button(c, "取消", components.ButtonSecondary).OnClick(func() { a.playlistDialog = false })
-			components.Button(c, create, components.ButtonPrimary).
-				Disabled(strings.TrimSpace(a.playlistName) == "").OnClick(a.savePlaylist)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Button("取消").OnClick(func() { defer a.refresh(); a.playlistDialog = false })
+			ui.PrimaryButton(create).
+				Disabled(func() bool { return strings.TrimSpace(name.Get()) == "" }).OnClick(a.action(a.savePlaylist))
 		})
 	})
 }
 
-func collectionRow(c *ui.Context, name, detail string, disabled bool, action func()) {
-	t := c.Theme()
-	row := ui.ButtonBase(c).FillWidth().Height(38).PaddingX(8).Radius(7).
-		Gap(8).AlignItems(ui.Center).Justify(ui.Start).Label(name).Disabled(disabled)
-	if row.Hovered() {
-		row.Background(t.SurfaceHover)
+func collectionRow(name, detail string, disabled bool, action func()) {
+	row := ui.ButtonBase().Style(s.Width(s.Fill), s.Height(38), s.Padding(0, 8, 0, 8), s.Radius(7), s.Gap(8), s.Align(s.Center), s.Justify(s.Start)).Label(name).Disabled(disabled)
+	if !disabled {
+		row.Style(s.Hover(s.Background(s.Palette.SurfaceHover)))
 	}
 	row.Children(func() {
-		components.Icon(c, lucide.ListMusic).Size(16, 16).Shrink(0).TextColor(t.Accent)
-		ui.Text(c, name).Grow(1).MinWidth(0).SingleLine().FontSize(13.5).FontWeight(600)
-		ui.Text(c, detail).Shrink(0).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Icon(lucide.ListMusic).Style(s.Width(16), s.Height(16)).Style(s.Shrink(0)).Style(s.TextColor(s.Palette.Accent))
+		ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(13.5), s.FontWeight(600))
+		ui.Text(detail).Style(s.NoShrink(true), s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 	})
 	row.OnClick(action)
 }
 
-func (a *App) pageFavorites(c *ui.Context) {
+func (a *App) pageFavorites() {
 	var songs []string
 	for _, path := range a.songs {
 		if a.favorites[path] {
 			songs = append(songs, path)
 		}
 	}
-	a.pageFrame(c, "我喜欢", fmt.Sprintf("共 %d 首", len(songs)), func() {
+	a.pageFrame("我喜欢", fmt.Sprintf("共 %d 首", len(songs)), func() {
 		if len(songs) > 0 {
-			a.playAllButton(c, songs)
+			a.playAllButton(songs)
 		}
 	}, func() {
 		if len(songs) == 0 {
-			emptyState(c, lucide.Heart, "还没有喜欢的歌曲", "点击歌曲旁的爱心即可收藏", "浏览歌曲",
+			emptyState(lucide.Heart, "还没有喜欢的歌曲", "点击歌曲旁的爱心即可收藏", "浏览歌曲",
 				func() { a.router.Push(routeSongs) })
 			return
 		}
-		a.songListWithActions(c.Key("favorite-songs"), nil, songs, func(path string) {
+
+		a.songListWithActions(songs, func(path string) {
 			a.selectSong(path, songs)
 		}, nil)
 	})
 }
 
-func (a *App) pagePlaylists(c *ui.Context, key string) {
+func (a *App) pagePlaylists(key string) {
 	id, _ := strconv.ParseInt(key, 10, 64)
 	if i := a.playlistIndex(id); i >= 0 {
 		playlist := a.playlists[i]
-		a.pageFrame(c, playlist.Name, fmt.Sprintf("共 %d 首", len(playlist.Songs)), func() {
+		a.pageFrame(playlist.Name, fmt.Sprintf("共 %d 首", len(playlist.Songs)), func() {
 			if len(playlist.Songs) > 0 {
-				a.playAllButton(c, playlist.Songs)
+				a.playAllButton(playlist.Songs)
 			}
-			t := c.Theme()
-			songActionButton(c, "rename-playlist", "重命名歌单", lucide.Pencil, 34, t.Text, false).
+
+			songActionButton("rename-playlist", "重命名歌单", lucide.Pencil, 34, s.Palette.Text, false).
 				OnClick(func() {
+					defer a.refresh()
 					a.openPlaylistDialog("")
 					a.editingPlaylist, a.playlistName = playlist.ID, playlist.Name
 				})
-			songActionButton(c, "delete-playlist", "删除歌单", lucide.Trash, 34, t.Text, false).
-				OnClick(func() { a.deletingPlaylist, a.playlistDeleteDialog = playlist.ID, true })
+			songActionButton("delete-playlist", "删除歌单", lucide.Trash, 34, s.Palette.Text, false).
+				OnClick(func() { defer a.refresh(); a.deletingPlaylist, a.playlistDeleteDialog = playlist.ID, true })
 		}, func() {
 			if len(playlist.Songs) == 0 {
-				emptyState(c, lucide.ListMusic, "歌单还是空的", "可以从歌曲页添加歌曲", "浏览歌曲",
+				emptyState(lucide.ListMusic, "歌单还是空的", "可以从歌曲页添加歌曲", "浏览歌曲",
 					func() { a.router.Push(routeSongs) })
 				return
 			}
-			a.songListWithActions(c.Key(playlist.ID), nil, playlist.Songs, func(path string) {
+
+			a.songListWithActions(playlist.Songs, func(path string) {
 				a.selectSong(path, playlist.Songs)
-			}, func(c *ui.Context, path string) {
-				songActionButton(c, "remove-from-playlist", "从歌单移除", lucide.ListMinus, 31, c.Theme().TextMuted, false).
-					OnClick(func() { a.removePlaylistSong(playlist.ID, path) })
+			}, func(path string) {
+				songActionButton("remove-from-playlist", "从歌单移除", lucide.ListMinus, 31, s.Palette.TextMuted, false).
+					OnClick(func() { defer a.refresh(); a.removePlaylistSong(playlist.ID, path) })
 			})
 		})
 		return
 	}
-	a.pageFrame(c, "歌单", fmt.Sprintf("共 %d 个", len(a.playlists)), func() {
-		components.Button(c, "新建歌单", components.ButtonPrimary).OnClick(func() { a.openPlaylistDialog("") })
+	a.pageFrame("歌单", fmt.Sprintf("共 %d 个", len(a.playlists)), func() {
+		ui.PrimaryButton("新建歌单").OnClick(func() { defer a.refresh(); a.openPlaylistDialog("") })
 	}, func() {
 		if len(a.playlists) == 0 {
-			emptyState(c, lucide.ListMusic, "还没有歌单", "", "", nil)
+			emptyState(lucide.ListMusic, "还没有歌单", "", "", nil)
 			return
 		}
-		ui.List(c.Key("playlists"), nil, len(a.playlists)).Fill().Padding(0, 28, 12, 28).
-			ItemKey(func(i int) any { return a.playlists[i].ID }).Rows(func(row ui.ListRow) {
-			playlist := a.playlists[row.Index]
-			collectionRow(row.Context, playlist.Name, fmt.Sprintf("%d 首", len(playlist.Songs)), false, func() {
+
+		ui.List(a.playlists, func(v db.Playlist) int64 { return v.ID }, func(item db.Playlist, row ui.ListRow) {
+			playlist := item
+
+			collectionRow(playlist.Name, fmt.Sprintf("%d 首", len(playlist.Songs)), false, func() {
 				a.openPlaylist(playlist.ID)
 			})
-		})
+		}).Key("playlists").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 28, 12, 28))
 	})
 }

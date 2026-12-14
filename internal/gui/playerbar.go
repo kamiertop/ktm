@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kamiertop/ktm/assets/lucide"
 	"github.com/kamiertop/ktm/internal/sound"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
 const (
@@ -15,29 +15,26 @@ const (
 	playerProgressInterval = 250 * time.Millisecond
 )
 
-func (a *App) playerBar(c *ui.Context) {
-	a.pollPlayerProgress(c)
-	t := c.Theme()
-	ui.Row(c.Key("playerbar")).
-		FillWidth().Height(playerBarHeight).Shrink(0).Padding(9, 16).
-		Gap(12).AlignItems(ui.Center).
-		Background(t.Background.Mix(t.Accent, .025)).
-		BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
+func (a *App) playerBar() {
+	c := ui.Current()
+
+	ui.Row().Key("playerbar").
+		Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(playerBarHeight), mygostyle.NoShrink(true), mygostyle.Padding(9, 16), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center), mygostyle.Background(func() mygostyle.Color { t := c.Theme(); return t.Background.Mix(t.Accent, .025) }), mygostyle.BorderColor(mygostyle.Palette.Border), mygostyle.BorderWidth(1, 0, 0, 0)).
 		Children(func() {
-			a.playerTrackInfo(c)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).AlignItems(ui.Center).Children(func() {
-				a.playerControls(c)
-				playerProgress(c.Key(a.session), a.position, a.duration,
+			a.playerTrackInfo()
+			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(1), mygostyle.Align(mygostyle.Center)).Children(func() {
+				a.playerControls()
+
+				update := playerProgress(a.position, a.duration,
 					a.session != nil && a.ready, a.seekTo)
+				a.pollPlayerProgress(update)
 			})
-			a.playerVolume(c)
+			a.playerVolume()
 		})
 }
 
-func (a *App) playerTrackInfo(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).WidthPercent(27).MinWidth(115).MaxWidth(255).MinHeight(56).
-		Gap(11).AlignItems(ui.Center).
+func (a *App) playerTrackInfo() {
+	ui.Row().Style(mygostyle.Width(mygostyle.Percent(27)), mygostyle.MinWidth(115), mygostyle.MaxWidth(255), mygostyle.MinHeight(56), mygostyle.Gap(11), mygostyle.Align(mygostyle.Center)).
 		Children(func() {
 			cover := a.trackCover
 			if cover == nil && a.track != "" {
@@ -45,12 +42,12 @@ func (a *App) playerTrackInfo(c *ui.Context) {
 					cover = covers[0]
 				}
 			}
+
 			if cover != nil {
-				ui.Image(c, cover).Size(56, 56).Shrink(0).Fit(ui.Cover).Radius(11).Clip().Label("歌曲封面")
+				ui.Image(cover).Fit(ui.Cover).Style(mygostyle.Width(56), mygostyle.Height(56), mygostyle.NoShrink(true), mygostyle.Radius(11), mygostyle.Overflow(mygostyle.Clip)).Label("歌曲封面")
 			} else {
-				ui.Box(c).Size(56, 56).Shrink(0).Radius(11).Background(t.Surface).Border(1, t.Border).
-					Center().Children(func() {
-					components.Icon(c, lucide.Music).Size(22, 22).TextColor(t.TextMuted)
+				ui.Box().Style(mygostyle.Width(56), mygostyle.Height(56), mygostyle.NoShrink(true), mygostyle.Radius(11), mygostyle.Background(mygostyle.Palette.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(mygostyle.Palette.Border), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+					ui.Icon(lucide.Music).Style(mygostyle.Width(22), mygostyle.Height(22)).Style(mygostyle.TextColor(mygostyle.Palette.TextMuted))
 				})
 			}
 			title, subtitle := a.trackTitle, a.trackArtist
@@ -64,34 +61,32 @@ func (a *App) playerTrackInfo(c *ui.Context) {
 					subtitle = "未知歌手"
 				}
 			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, title).SingleLine().FontSize(15).FontWeight(700).Tooltip(title)
-				ui.Text(c, subtitle).SingleLine().FontSize(12).TextColor(t.TextMuted).Tooltip(subtitle)
+			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
+				ui.Text(title).Style(mygostyle.SingleLine(true), mygostyle.FontSize(15), mygostyle.FontWeight(700)).Tooltip(title)
+				ui.Text(subtitle).Style(mygostyle.SingleLine(true), mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.Palette.TextMuted)).Tooltip(subtitle)
 			})
 		})
 }
 
-func (a *App) playerControls(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+func (a *App) playerControls() {
+	ui.Row().Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 		prev, next := a.adjacentTrack(-1), a.adjacentTrack(1)
-		a.playerButton(c, "previous", lucide.SkipBack, "上一首", playerQuiet, prev == "", func() { a.playSong(prev) })
+		a.playerButton("previous", lucide.SkipBack, "上一首", playerQuiet, prev == "", func() { a.playSong(prev) })
 		icon, label := lucide.Play, "播放"
 		if a.ready && !a.paused {
 			icon, label = lucide.Pause, "暂停"
 		}
-		a.playerButton(c, "play", icon, label, playerPrimary, a.track == "" && len(a.songs) == 0, a.togglePlayback)
-		a.playerButton(c, "next", lucide.SkipForward, "下一首", playerQuiet, next == "", func() { a.playFollowing(false) })
-		ui.Row(c).Gap(1).Padding(2).Radius(20).Background(t.Surface).Border(1, t.Border).
-			AlignItems(ui.Center).Children(func() {
+		a.playerButton("play", icon, label, playerPrimary, a.track == "" && len(a.songs) == 0, a.togglePlayback)
+		a.playerButton("next", lucide.SkipForward, "下一首", playerQuiet, next == "", func() { a.playFollowing(false) })
+		ui.Row().Style(mygostyle.Gap(1), mygostyle.Padding(2), mygostyle.Radius(20), mygostyle.Background(mygostyle.Palette.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(mygostyle.Palette.Border), mygostyle.Align(mygostyle.Center)).Children(func() {
 			empty := len(a.songs) == 0
-			a.playModeButton(c, "shuffle", lucide.Shuffle, "随机播放", empty, func() { a.setPlayMode("shuffle") })
-			a.playModeButton(c, "repeat_all", lucide.Repeat, "列表循环", empty, func() { a.setPlayMode("repeat_all") })
+			a.playModeButton("shuffle", lucide.Shuffle, "随机播放", empty, func() { a.setPlayMode("shuffle") })
+			a.playModeButton("repeat_all", lucide.Repeat, "列表循环", empty, func() { a.setPlayMode("repeat_all") })
 			repeatLabel := "开启单曲循环"
 			if a.cfg.PlayMode == "repeat_one" {
 				repeatLabel = "关闭单曲循环"
 			}
-			a.playModeButton(c, "repeat_one", lucide.Repeat1, repeatLabel, false, a.toggleRepeatOne)
+			a.playModeButton("repeat_one", lucide.Repeat1, repeatLabel, false, a.toggleRepeatOne)
 		})
 	})
 }
@@ -104,92 +99,91 @@ const (
 	playerSelected
 )
 
-func (a *App) playModeButton(c *ui.Context, mode string, icon func() *ui.SVG, label string, disabled bool, action func()) {
+func (a *App) playModeButton(mode string, icon func() *ui.SVG, label string, disabled bool, action func()) {
 	selected := !disabled && a.cfg.PlayMode == mode
 	style := playerQuiet
 	if selected {
 		style = playerSelected
 	}
-	a.playerButton(c, mode, icon, label, style, disabled, action).Role(ui.RoleToggleButton).Checked(selected)
+	a.playerButton(mode, icon, label, style, disabled, action).Role(ui.RoleToggleButton).Checked(selected)
 }
 
-func (a *App) playerButton(c *ui.Context, key string, icon func() *ui.SVG, label string, style playerButtonStyle, disabled bool, action func()) ui.Element {
-	t := c.Theme()
+func (a *App) playerButton(key string, icon func() *ui.SVG, label string, style playerButtonStyle, disabled bool, action func()) ui.Element {
 	dim, size := float32(34), float32(17)
 	if style == playerPrimary {
 		dim, size = 44, 22
 	}
-	b := ui.ButtonBase(c.Key(key)).Size(dim, dim).Shrink(0).Radius(dim / 2).
-		Center().Disabled(disabled).Label(label).Tooltip(label)
-	color := t.Text
-	switch {
-	case style == playerPrimary:
-		bg := t.Accent
-		switch {
-		case b.Pressed():
-			bg = t.AccentPressed
-		case !disabled && b.Hovered():
-			bg = t.AccentHover
-		}
-		b.Background(bg)
-		color = t.AccentText
-	case style == playerSelected:
-		bg := t.Accent.Alpha(.16)
-		if b.Pressed() {
-			bg = t.Accent.Alpha(.26)
-		}
-		b.Background(bg)
-		color = t.Accent
-	case b.Pressed():
-		b.Background(t.SurfacePressed)
-	case !disabled && b.Hovered():
-		b.Background(t.SurfaceHover)
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(dim), mygostyle.Height(dim), mygostyle.NoShrink(true), mygostyle.Radius(dim/2), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Disabled(disabled).Label(label).Tooltip(label)
+	color := mygostyle.Palette.Text
+
+	switch style {
+	case playerPrimary:
+		b.Style(mygostyle.Background(mygostyle.Palette.Accent), mygostyle.Hover(mygostyle.Background(mygostyle.Palette.AccentHover)), mygostyle.Pressed(mygostyle.Background(mygostyle.Palette.AccentPressed)))
+		color = mygostyle.Palette.AccentText
+	case playerSelected:
+		b.Style(mygostyle.Background(mygostyle.Palette.Accent.Alpha(.16)), mygostyle.Pressed(mygostyle.Background(mygostyle.Palette.Accent.Alpha(.26))))
+		color = mygostyle.Palette.Accent
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(mygostyle.Palette.SurfaceHover)), mygostyle.Pressed(mygostyle.Background(mygostyle.Palette.SurfacePressed)))
 	}
 	if disabled {
-		b.Opacity(.46)
+		b.Style(mygostyle.Opacity(.46))
 	}
 	b.Children(func() {
-		components.Icon(c, icon).Size(size, size).TextColor(color)
+		ui.Icon(icon).Style(mygostyle.Width(size), mygostyle.Height(size)).Style(mygostyle.TextColor(color))
 	})
 	return b.OnClick(func() {
+		defer a.refresh()
 		if !a.opening {
 			action()
 		}
 	})
 }
 
-type seekDrag struct {
-	value    float64
-	dragging bool
-}
-
-func playerProgress(c *ui.Context, position, duration time.Duration, enabled bool, seek func(time.Duration)) {
-	t := c.Theme()
-	row := ui.Row(c).FillWidth().MaxWidth(480).Gap(8).AlignItems(ui.Center)
+func playerProgress(position, duration time.Duration, enabled bool, seek func(time.Duration)) func(time.Duration) {
+	value := ui.NewSignal(position.Seconds())
+	dragging := false
+	row := ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MaxWidth(480), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center))
 	row.Children(func() {
-		state := ui.Local(row, "seek", func() seekDrag { return seekDrag{} })
-		if !state.dragging {
-			state.value = position.Seconds()
-		}
-		elapsed := position
-		if state.dragging {
-			elapsed = time.Duration(state.value * float64(time.Second))
-		}
-		ui.Text(c, playerTime(elapsed)).Width(42).Shrink(0).TextAlign(ui.End).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(func() string { return playerTime(time.Duration(value.Get() * float64(time.Second))) }).Style(mygostyle.Width(42), mygostyle.NoShrink(true), mygostyle.TextAlign(mygostyle.End), mygostyle.FontSize(11), mygostyle.TextColor(mygostyle.Palette.TextMuted))
 		enabled = enabled && duration > 0
 		limit := duration.Seconds()
 		if limit <= 0 {
 			limit = 1
 		}
-		slider := ui.Slider(c.Key("seek-slider"), &state.value, 0, limit).
-			Width(0).Grow(1).MinWidth(20).Disabled(!enabled).Label("播放进度")
-		_, _, dragging := slider.Dragged()
-		if enabled && !dragging && (state.dragging || slider.Changed()) {
-			seek(time.Duration(state.value * float64(time.Second)))
+
+		slider := ui.Slider(value, 0, limit).Key("seek-slider").
+			Style(mygostyle.Width(0), mygostyle.Grow(1), mygostyle.MinWidth(20)).Disabled(!enabled).Label("播放进度")
+
+		commit := func() {
+			if enabled {
+				seek(time.Duration(value.Get() * float64(time.Second)))
+			}
 		}
-		state.dragging = enabled && dragging
-		ui.Text(c, playerTime(duration)).Width(42).Shrink(0).FontSize(11).TextColor(t.TextMuted)
+		slider.OnPointer(func(e ui.PointerEvent) {
+			switch e.Kind {
+			case ui.PointerPress:
+				dragging = true
+			case ui.PointerRelease:
+				if dragging {
+					dragging = false
+					commit()
+				}
+			case ui.PointerCancel:
+				dragging = false
+			}
+		}).OnChange(func() {
+			if !dragging {
+				commit()
+			}
+		})
+		ui.Text(playerTime(duration)).Style(mygostyle.Width(42), mygostyle.NoShrink(true), mygostyle.FontSize(11), mygostyle.TextColor(mygostyle.Palette.TextMuted))
 	})
+	return func(at time.Duration) {
+		if !dragging {
+			value.Set(at.Seconds())
+		}
+	}
 }
 
 func playerTime(duration time.Duration) string {
@@ -200,21 +194,48 @@ func playerTime(duration time.Duration) string {
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
-func (a *App) pollPlayerProgress(c *ui.Context) {
-	if a.session == nil || !a.ready || a.paused || a.opening || a.transportBusy || c.WindowHidden() {
+func (a *App) pollPlayerProgress(update func(time.Duration)) {
+	c := ui.Current()
+	playing := func() bool {
+		return a.session != nil && a.ready && !a.paused && !a.opening && !a.transportBusy
+	}
+	if !playing() {
 		return
 	}
-	now := c.Now()
-	if !now.Before(a.nextProgress) {
-		if a.duration == 0 {
-			a.duration = a.session.Duration()
+	ui.Watch(c.WindowHidden().Get, func(hidden, _ bool) {
+		if hidden {
+			return
 		}
-		if position, ok := a.session.Position(); ok {
-			a.position = position
+		var cancel func()
+		var poll func()
+		poll = func() {
+			if !playing() {
+				return
+			}
+			now := c.Now()
+			if !now.Before(a.nextProgress) {
+				if a.duration == 0 {
+					a.duration = a.session.Duration()
+					if a.duration > 0 {
+						a.refresh()
+						return
+					}
+				}
+				if position, ok := a.session.Position(); ok {
+					a.position = position
+					update(position)
+				}
+				a.nextProgress = now.Add(playerProgressInterval)
+			}
+			cancel = c.After(a.nextProgress.Sub(now), poll)
 		}
-		a.nextProgress = now.Add(playerProgressInterval)
-	}
-	c.After(a.nextProgress.Sub(now))
+		poll()
+		ui.OnCleanup(func() {
+			if cancel != nil {
+				cancel()
+			}
+		})
+	})
 }
 
 func (a *App) seekTo(position time.Duration) {
@@ -233,20 +254,24 @@ func (a *App) seekTo(position time.Duration) {
 	})
 }
 
-func (a *App) playerVolume(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).WidthPercent(18).MinWidth(90).MaxWidth(145).Shrink(0).
-		Justify(ui.End).Gap(7).AlignItems(ui.Center).Children(func() {
-		components.Icon(c, lucide.Volume2).Size(16, 16).Shrink(0).TextColor(t.TextMuted)
-		vol := float64(a.volume)
-		s := ui.Slider(c.Key("bar-volume"), &vol, 0, 1).Width(0).Grow(1).MinWidth(25).Label("音量")
-		if s.Changed() {
-			a.setVolume(float32(vol))
-		}
-		a.playQueueButton(c)
+func (a *App) playerVolume() {
+	ui.Row().Style(mygostyle.Width(mygostyle.Percent(18)), mygostyle.MinWidth(90), mygostyle.MaxWidth(145), mygostyle.NoShrink(true), mygostyle.Justify(mygostyle.End), mygostyle.Gap(7), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Icon(lucide.Volume2).Style(mygostyle.Width(16), mygostyle.Height(16)).Style(mygostyle.Shrink(0)).Style(mygostyle.TextColor(mygostyle.Palette.TextMuted))
+		vol := a.volumeSignal()
+
+		s := ui.Slider(vol, 0, 1).Key("bar-volume").Style(mygostyle.Width(0), mygostyle.Grow(1), mygostyle.MinWidth(25)).Label("音量")
+
+		s.OnChange(func() { a.setVolume(float32(vol.Get())) })
+		a.playQueueButton()
 	})
 }
 
+func (a *App) volumeSignal() *ui.Signal[float64] {
+	if a.volumeValue == nil {
+		a.volumeValue = ui.NewSignal(float64(a.volume))
+	}
+	return a.volumeValue
+}
 func (a *App) setVolume(volume float32) {
 	a.volume = volume
 	if a.session != nil {

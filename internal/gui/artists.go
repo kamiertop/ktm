@@ -4,112 +4,106 @@ import (
 	"net/url"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kamiertop/ktm/assets/lucide"
 	"github.com/kamiertop/ktm/internal/config"
 	"github.com/kamiertop/ktm/internal/library"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
-func (a *App) pageArtists(c *ui.Context, key string) {
+func (a *App) pageArtists(key string) {
 	i := slices.IndexFunc(a.artists, func(artist library.Artist) bool { return artist.Key == key })
 	var artist library.Artist
 	if i >= 0 {
 		artist = a.artists[i]
 	}
 
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c.Key("artists-toolbar")).FillWidth().Shrink(0).Padding(16, 28, 12, 28).
-			Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Row().Key("artists-toolbar").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(16, 28, 12, 28), s.Gap(12), s.Align(s.Center)).Children(func() {
 			if artist.Name != "" {
-				a.artistAvatar(c, artist, 42, 20)
-				ui.Text(c, artist.Name).Grow(1).MinWidth(0).SingleLine().FontSize(22).FontWeight(700)
+				a.artistAvatar(artist, 42, 20)
+				ui.Text(artist.Name).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(22), s.FontWeight(700))
 			} else {
-				ui.Spacer(c)
+				ui.Spacer()
 			}
 			if len(a.artists) > 0 {
-				a.viewModeControl(c, &a.cfg.ArtistsView)
+				a.viewModeControl(&a.cfg.ArtistsView)
 			}
 			if len(artist.Songs) > 0 {
-				a.playAllButton(c, artist.Songs)
+				a.playAllButton(artist.Songs)
 			}
 		})
-		ui.Box(c.Key("body")).Grow(1).Shrink(1).FillWidth().Children(func() {
+		ui.Box().Key("body").Style(s.Grow(1), s.Shrink(1), s.Width(s.Fill)).Children(func() {
 			switch {
 			case artist.Name != "":
 				play := func(path string) { a.selectSong(path, artist.Songs) }
 				if a.cfg.ArtistsView == config.SongsViewGrid {
-					a.songsGrid(c.Key(artist.Key), nil, artist.Songs, play)
+					a.songsGrid(artist.Songs, play)
 				} else {
-					a.songListWithActions(c.Key(artist.Key), nil, artist.Songs, play, nil)
+					a.songListWithActions(artist.Songs, play, nil)
 				}
 			case len(a.artists) == 0:
-				a.emptyArtists(c)
+				a.emptyArtists()
 			case a.cfg.ArtistsView == config.SongsViewGrid:
-				a.artistGrid.Key = func(i int) any { return a.artists[i].Key }
-				ui.GridView(c.Key("artists-grid"), &a.artistGrid, len(a.artists), 132, 120, func(i int) {
-					a.artistEntry(c, a.artists[i], true)
-				}).Fill().Padding(0, 28, 12, 28)
+
+				ui.GridView(a.artists, func(v library.Artist) string { return v.Key }, func(item library.Artist, row ui.ListRow) {
+					a.artistEntry(item, true)
+				}).CellSize(132, 120).Key("artists-grid").
+					Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 28, 12, 28))
 			default:
-				ui.List(c.Key("artists-list"), &a.artistList, len(a.artists)).Fill().Padding(0, 28, 12, 28).
-					ItemKey(func(i int) any { return a.artists[i].Key }).
-					Rows(func(row ui.ListRow) {
-						a.artistEntry(row.Context, a.artists[row.Index], false)
-					})
+
+				ui.List(a.artists, func(v library.Artist) string { return v.Key }, func(item library.Artist, row ui.ListRow) { a.artistEntry(item, false) }).Key("artists-list").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 28, 12, 28))
 			}
 		})
 	})
 }
 
-func (a *App) emptyArtists(c *ui.Context) {
+func (a *App) emptyArtists() {
 	switch {
 	case a.scanDone != nil:
-		emptyState(c, lucide.UsersRound, "正在读取歌手信息", "", "", nil)
+		emptyState(lucide.UsersRound, "正在读取歌手信息", "", "", nil)
 	case len(a.songs) == 0:
-		a.emptyLibrary(c, true)
+		a.emptyLibrary(true)
 	default:
-		emptyState(c, lucide.UsersRound, "还没有歌手信息", "扫描时从歌曲的歌手标签读取信息", "去设置", a.goSettings())
+		emptyState(lucide.UsersRound, "还没有歌手信息", "扫描时从歌曲的歌手标签读取信息", "去设置", a.goSettings())
 	}
 }
 
-func (a *App) artistEntry(c *ui.Context, artist library.Artist, grid bool) {
-	t := c.Theme()
-	button := ui.ButtonBase(c).FillWidth().Radius(10).PaddingX(10).
-		Gap(10).AlignItems(ui.Center).Label(artist.Name).Tooltip(artist.Name)
+func (a *App) artistEntry(artist library.Artist, grid bool) {
+	button := ui.ButtonBase().Style(s.Width(s.Fill), s.Radius(10), s.Padding(0, 10, 0, 10), s.Gap(10), s.Align(s.Center)).Label(artist.Name).Tooltip(artist.Name)
 	size, iconSize := float32(36), float32(17)
 	if grid {
-		button.FillHeight().Background(t.Surface).Border(1, t.Border)
+		button.Style(s.Height(s.Fill)).Style(s.Background(s.Palette.Surface)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 		size, iconSize = 58, 26
 	} else {
-		button.Height(54).Justify(ui.Start)
+		button.Style(s.Height(54), s.Justify(s.Start))
 	}
-	if button.Hovered() {
-		button.Background(t.SurfaceHover)
-	}
+
+	button.Style(s.Hover(s.Background(s.Palette.SurfaceHover)))
 	content := func() {
-		a.artistAvatar(c, artist, size, iconSize)
-		name := ui.Text(c, artist.Name).MinWidth(0).SingleLine().FontSize(14).FontWeight(650)
+		a.artistAvatar(artist, size, iconSize)
+		name := ui.Text(artist.Name).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(14), s.FontWeight(650))
 		if grid {
-			name.FillWidth().TextAlign(ui.Center)
+			name.Style(s.Width(s.Fill), s.TextAlign(s.Center))
 		} else {
-			name.Grow(1)
-			components.Icon(c, lucide.ChevronRight).Size(16, 16).Shrink(0).TextColor(t.TextMuted)
+			name.Style(s.Grow(1))
+			ui.Icon(lucide.ChevronRight).Style(s.Width(16), s.Height(16)).Style(s.Shrink(0)).Style(s.TextColor(s.Palette.TextMuted))
 		}
 	}
 	button.Children(func() {
 		if grid {
-			ui.Column(c).Fill().Gap(10).Center().Children(content)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10), s.Align(s.Center), s.Justify(s.Center)).Children(content)
 			return
 		}
 		content()
 	})
-	button.OnClick(func() { a.router.Push(routeArtists + "?artist=" + url.QueryEscape(artist.Key)) })
+	button.OnClick(func() { defer a.refresh(); a.router.Push(routeArtists + "?artist=" + url.QueryEscape(artist.Key)) })
 }
 
-func (a *App) artistAvatar(c *ui.Context, artist library.Artist, size, iconSize float32) {
+func (a *App) artistAvatar(artist library.Artist, size, iconSize float32) {
 	cover := a.groupCover(routeArtists, artist.Key)
-	ui.Box(c).Size(size, size).Shrink(0).Radius(size / 2).Clip().Background(c.Theme().Accent.Alpha(.12)).
-		Center().Children(func() {
-		groupArtwork(c, cover, lucide.UserRound, iconSize)
+
+	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(size/2), s.Overflow(s.Clip), s.Background(s.Palette.Accent.Alpha(.12)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		groupArtwork(cover, lucide.UserRound, iconSize)
 	})
 }

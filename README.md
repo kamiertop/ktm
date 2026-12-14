@@ -13,15 +13,14 @@
 ## 音频技术方案
 
 - 本地音频由 MyGo 的 Go 解码器流式解码。曲库时长使用解码器的总采样帧数与采样率计算。当前支持 MP3、FLAC、WAV、Ogg Vorbis、AAC-LC（ADTS 或 M4A）及 M4A（ALAC）。已经入库的 Opus、AIFF 和 WMA 文件保留在原有曲库中，重新扫描时只收录当前支持的格式。
-- Linux 通过 `jfreymuth/pulse` 枚举 PulseAudio 或 PipeWire 兼容服务中的输出端口和 sink，并通过 PulseAudio 原生输出播放 PCM。选择其他 HDMI 端口或蓝牙模式时，可能需要切换系统声卡的 profile。切换会在所选输出重新打开音频并跳到原播放位置。找不到保存设备时尝试系统输出。
-- PulseAudio 输出不可用时，通过 MyGo 的系统输出播放。Windows 和 macOS 使用系统默认输出。
+- 「跟随系统」在各平台统一使用 MyGo 的 `audio.Player`，由它处理缓冲、音量、暂停、跳转和播放位置。音乐设为主音轨，MyGo 会尝试以歌曲采样率打开输出。解码或系统输出失败时会提示播放失败。
+- Linux 仅在手动指定设备时使用自定义 PulseAudio 播放路径。通过 `jfreymuth/pulse` 枚举 PulseAudio 或 PipeWire 兼容服务的端口和 sink。切换 HDMI 端口或蓝牙模式可能涉及声卡配置切换。开始播放时若保存的设备不可用，会回退到 MyGo 系统输出。播放中手动切换失败则保留原播放会话。
 - `CGO_ENABLED=0 go test ./...` 通过无声输出验证解码、时长、元数据、跳转和播放结束。可在 Linux 桌面音频会话中设置 `KTM_TEST_DESKTOP_AUDIO=1` 验证实际输出。
 
 ## 致谢
 
 - [Go](https://go.dev/)
 - [MyGo](https://github.com/egoist/mygo)
-- [onevra](https://github.com/oneo-me/onevra)
 - [Lucide](https://lucide.dev/)
 - [go-toml]()
 - [sqlx]()

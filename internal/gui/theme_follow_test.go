@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kamiertop/ktm/internal/config"
@@ -34,14 +35,16 @@ type themeProbe struct {
 	frames []ui.Theme
 }
 
-func (p *themeProbe) view(c *ui.Context) {
-	p.frames = append(p.frames, *p.app.themeFor(c))
+func (p *themeProbe) view() {
+	c := ui.Current()
+	c.SetThemes(p.app.themeFor(ui.LightTheme()), p.app.themeFor(ui.DarkTheme()))
+	ui.Effect(func() { p.frames = append(p.frames, *c.Theme()) })
 	// 画几个代表性控件，确认它们确实取到了算出的主题
-	t := c.Theme()
-	ui.Row(c).Gap(8).Padding(8).Children(func() {
-		ui.ButtonBase(c).Size(40, 24).Background(t.Accent)
-		ui.Box(c).Size(40, 24).Background(t.Background).Border(1, t.Border)
-		ui.Box(c).Size(40, 24).Background(t.Surface)
+
+	ui.Row().Style(s.Gap(8), s.Padding(8)).Children(func() {
+		ui.ButtonBase().Style(s.Width(40), s.Height(24), s.Background(s.Palette.Accent))
+		ui.Box().Style(s.Width(40), s.Height(24), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+		ui.Box().Style(s.Width(40), s.Height(24), s.Background(s.Palette.Surface))
 	})
 }
 

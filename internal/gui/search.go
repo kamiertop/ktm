@@ -5,10 +5,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kamiertop/ktm/assets/lucide"
 	"github.com/kamiertop/ktm/internal/sound"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
 type searchKind int
@@ -36,8 +36,8 @@ type searchState struct {
 	open            bool
 	stale           bool
 	selected        int
-	list            ui.ListState
-	results         []searchResult
+
+	results []searchResult
 }
 
 func indexSearchTracks(paths []string, tags map[string]sound.TrackMetadata) []searchTrack {
@@ -112,76 +112,106 @@ func (a *App) searchResults(query string) []searchResult {
 	return results
 }
 
-func (a *App) searchBar(c *ui.Context) {
+func (a *App) searchBar() {
 	s := &a.search
-	t := c.Theme()
-	focus := !a.playlistDialog && !a.playlistDeleteDialog && c.Shortcut(ui.Ctrl, ui.KeyF)
-	bar := ui.Row(c.Key("search-bar")).Width(260).MinWidth(140).Height(32).PaddingX(8).
-		Gap(6).AlignItems(ui.Center).Radius(8).Background(t.Surface).Border(1, t.Border)
+	query := ui.NewSignal(s.query)
+	open := bound(&s.open)
+	selected := ui.NewSignal(s.selected)
+	results := ui.NewSignalFunc(s.results, nil)
+	focused := ui.NewSignal(false)
+	bar := ui.Row().Key("search-bar").Style(
+		style.Width(260), style.MinWidth(140), style.Height(32),
+		style.Padding(0, 8, 0, 8), style.Gap(6), style.Align(style.Center),
+		style.Radius(8), style.Background(style.Palette.Surface),
+		style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+		style.When(func() bool { return open.Get() || focused.Get() }, style.BorderColor(style.Palette.Accent.Alpha(.58))),
+	)
 	bar.Children(func() {
-		components.Icon(c, lucide.Search).Size(15, 15).Shrink(0).TextColor(t.TextMuted)
-		input := ui.TextInputBase(c.Key("search-input"), &s.query).Grow(1).MinWidth(0).FillHeight().
-			Label("搜索曲库").Placeholder("搜索曲库").FontSize(13).LineHeight(1.6)
-		if focus {
-			input.Focus()
-		}
-		query := strings.ToLower(strings.TrimSpace(s.query))
-		if query == "" {
-			s.open = false
-			s.queryKey, s.results = "", nil
-		} else if focus || input.Pressed() || input.Changed() {
-			s.open = true
-		}
-		focused := focus || input.Focused()
-		if s.open || focused {
-			bar.Border(1, t.Accent.Alpha(.58))
-		}
-		if !s.open {
-			if !focused {
-				ui.Text(c, "Ctrl+F").Shrink(0).FontSize(10).TextColor(t.TextMuted)
-			}
-			return
-		}
+		ui.Icon(lucide.Search).Style(style.Width(15), style.Height(15)).Style(style.Shrink(0)).Style(style.TextColor(style.Palette.TextMuted))
 
-		if s.stale || query != s.queryKey {
-			s.stale = false
-			s.queryKey, s.selected = query, 0
-			s.results = a.searchResults(query)
-			s.list.ScrollTo(0, ui.Start)
+		input := ui.TextInputBase(query).Placeholder("搜索曲库").Key("search-input").Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.FontSize(13)).Label("搜索曲库")
+		update := func() {
+			s.query = query.Get()
+			q := strings.ToLower(strings.TrimSpace(s.query))
+			if s.stale || q != s.queryKey {
+				s.queryKey = q
+				s.stale = false
+				s.selected = 0
+				selected.Set(0)
+				s.results = nil
+				if q != "" {
+					s.results = a.searchResults(q)
+				}
+				results.Set(s.results)
+			}
+			open.Set(q != "")
 		}
-		if len(s.results) == 0 {
-			return
-		}
-		switch {
-		case input.Shortcut(0, ui.KeyDown):
-			s.selected = min(s.selected+1, len(s.results)-1)
-			s.list.ScrollIntoView(s.selected)
-		case input.Shortcut(0, ui.KeyUp):
-			s.selected = max(s.selected-1, 0)
-			s.list.ScrollIntoView(s.selected)
-		}
-		if input.Submitted() {
-			a.openSearchResult(s.results[s.selected])
-		}
+		input.OnChange(update).OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress {
+				update()
+			}
+		}).OnFocus(func(in bool) {
+			focused.Set(in)
+		})
+		ui.Shortcut(ui.Ctrl, ui.KeyF, func() {
+			if !a.playlistDialog && !a.playlistDeleteDialog {
+				input.Focus()
+				update()
+			}
+		})
+		input.OnKey(func(e ui.KeyEvent) bool {
+			if !open.Get() || len(s.results) == 0 {
+				return false
+			}
+			switch e.Key {
+			case ui.KeyDown:
+				s.selected = min(s.selected+1, len(s.results)-1)
+			case ui.KeyUp:
+				s.selected = max(0, s.selected-1)
+			case ui.KeyEnter:
+				a.openSearchResult(s.results[s.selected])
+				open.Set(false)
+				a.refresh()
+				return true
+			default:
+				return false
+			}
+			selected.Set(s.selected)
+			return true
+		})
+		ui.Show(func() bool { return !open.Get() && !focused.Get() }, func() { ui.Text("Ctrl+F").Style(style.FontSize(10), style.TextColor(style.Palette.TextMuted)) })
 	})
-	ui.PopoverBase(c, bar, &s.open, func(panel ui.Element) {
-		panel.AttachTo(bar, ui.AnchorBottom, ui.AnchorTop).Margin(6, 0, 0, 0).
-			Width(354).Padding(8).Radius(10).Background(t.Surface).Border(1, t.Border).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .20))
-		if len(s.results) == 0 {
-			ui.Text(c, "没有找到匹配的结果").Padding(8, 6).FontSize(13).TextColor(t.TextMuted)
-			return
-		}
-		ui.List(c.Key("search-results"), &s.list, len(s.results)).
-			FillWidth().Height(float32(min(7, len(s.results)) * 42)).
-			Rows(func(row ui.ListRow) {
-				a.searchResultRow(row.Context, s.results[row.Index], row.Index == s.selected)
+	ui.PopoverBase(bar, open, func(panel ui.Element) {
+		panel.Style(
+			style.Attach(style.AnchorBottom, style.AnchorTop), style.Margin(6, 0, 0, 0),
+			style.Width(354), style.Padding(8), style.Radius(10),
+			style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+			style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Color: style.RGBA(0, 0, 0, .20)}),
+		)
+		ui.Show(func() bool { return len(results.Get()) == 0 }, func() {
+			ui.Text("没有找到匹配的结果").Style(style.Padding(8, 6), style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+		}, func() {
+			isSelected := ui.NewSelector(selected)
+			list := ui.List(results, func(v searchResult) searchResult { return v }, func(item searchResult, row ui.ListRow) {
+				a.searchResultRow(item, func() bool { return isSelected.Is(row.Index()) })
 			})
+			list.Key("search-results").Style(
+				style.Width(style.Fill),
+				style.Height(func() float32 { return float32(min(7, len(results.Get())) * 42) }),
+			)
+			ui.WatchFunc(func() int {
+				results.Get()
+				return selected.Get()
+			}, func(i, _ int) {
+				if i >= 0 && i < len(results.Peek()) {
+					list.ScrollTo(i, 0)
+				}
+			}, nil)
+		})
 	})
 }
 
-func (a *App) searchResultRow(c *ui.Context, result searchResult, selected bool) {
-	t := c.Theme()
+func (a *App) searchResultRow(result searchResult, selected func() bool) {
 	icon, kind := lucide.Music, "歌曲"
 	switch result.kind {
 	case searchArtist:
@@ -191,24 +221,27 @@ func (a *App) searchResultRow(c *ui.Context, result searchResult, selected bool)
 	case searchPlaylist:
 		icon, kind = lucide.ListMusic, "歌单"
 	}
-	button := ui.ButtonBase(c).FillWidth().Height(42).PaddingX(8).Radius(7).
-		Gap(9).AlignItems(ui.Center).Label(result.name).Tooltip(result.name)
-	if selected {
-		button.Background(t.Accent.Alpha(.13))
-	} else if button.Hovered() {
-		button.Background(t.SurfaceHover)
-	}
+	button := ui.ButtonBase().Style(
+		style.Width(style.Fill),
+		style.Height(42),
+		style.Padding(0, 8, 0, 8),
+		style.Radius(7),
+		style.Gap(9),
+		style.Align(style.Center),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+		style.When(selected, style.Background(style.Palette.Accent.Alpha(.13)), style.Hover()),
+	).Label(result.name).Tooltip(result.name)
 	button.Children(func() {
-		components.Icon(c, icon).Size(16, 16).Shrink(0).TextColor(t.Accent)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, result.name).SingleLine().FontSize(13).FontWeight(600)
+		ui.Icon(icon).Style(style.Width(16), style.Height(16)).Style(style.Shrink(0)).Style(style.TextColor(style.Palette.Accent))
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+			ui.Text(result.name).Style(style.SingleLine(true), style.FontSize(13), style.FontWeight(600))
 			if result.detail != "" {
-				ui.Text(c, result.detail).SingleLine().FontSize(11).TextColor(t.TextMuted)
+				ui.Text(result.detail).Style(style.SingleLine(true), style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 			}
 		})
-		ui.Text(c, kind).Shrink(0).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(kind).Style(style.NoShrink(true), style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 	})
-	button.OnClick(func() { a.openSearchResult(result) })
+	button.OnClick(func() { defer a.refresh(); a.openSearchResult(result) })
 }
 
 func (a *App) openSearchResult(result searchResult) {

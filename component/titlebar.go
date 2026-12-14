@@ -1,9 +1,10 @@
 package component
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+
+	"github.com/kamiertop/ktm/assets/lucide"
 )
 
 type titleBarWindow interface {
@@ -16,64 +17,57 @@ type titleBarWindow interface {
 const titleBarButtonSize = 32
 const titleBarGap = 4
 
-func TitleBar(c *ui.Context, window titleBarWindow, router *ui.Router, center func(*ui.Context), before ...func(*ui.Context)) {
+func TitleBar(window titleBarWindow, router *ui.Router, center func(), before ...func()) {
 	maximizeIcon, maximizeLabel := lucide.Square, "最大化"
 	if window.IsMaximized() {
 		maximizeIcon, maximizeLabel = lucide.Copy, "还原窗口"
 	}
 	sideWidth := float32((3+len(before))*(titleBarButtonSize+titleBarGap) - titleBarGap)
 
-	ui.Row(c).
-		Height(44).
-		Shrink(0).
-		AlignItems(ui.Center).
-		PaddingX(10).
+	ui.Row().
+		Style(s.Height(44), s.NoShrink(true), s.Align(s.Center), s.Padding(0, 10, 0, 10)).
 		Children(func() {
-			ui.Row(c.Key("titlebar-history")).Width(sideWidth).Height(44).Shrink(0).
-				Gap(titleBarGap).AlignItems(ui.Center).Children(func() {
-				historyButton(c.Key("back"), "返回", lucide.ArrowLeft, router.CanGoBack(), router.Back)
-				historyButton(c.Key("forward"), "前进", lucide.ArrowRight, router.CanGoForward(), router.Forward)
-				ui.Box(c).Grow(1).FillHeight().DragWindow()
+			ui.Row().Key("titlebar-history").Style(s.Width(sideWidth), s.Height(44), s.NoShrink(true), s.Gap(titleBarGap), s.Align(s.Center)).Children(func() {
+				historyButton("返回", lucide.ArrowLeft, router.CanGoBack, router.Back)
+
+				historyButton("前进", lucide.ArrowRight, router.CanGoForward, router.Forward)
+				ui.Box().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
 			})
-			ui.Row(c.Key("titlebar-center")).Grow(1).MinWidth(0).Height(44).PaddingX(8).
-				AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Width(0).Grow(1).FillHeight().DragWindow()
+			ui.Row().Key("titlebar-center").Style(s.Grow(1), s.MinWidth(0), s.Height(44), s.Padding(0, 8, 0, 8), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(0), s.Grow(1), s.Height(s.Fill)).DragWindow()
 				if center != nil {
-					center(c)
+					center()
 				}
-				ui.Box(c).Width(0).Grow(1).FillHeight().DragWindow()
+				ui.Box().Style(s.Width(0), s.Grow(1), s.Height(s.Fill)).DragWindow()
 			})
-			ui.Row(c.Key("titlebar-window-controls")).Width(sideWidth).Shrink(0).
-				Gap(titleBarGap).AlignItems(ui.Center).Children(func() {
+
+			ui.Row().Key("titlebar-window-controls").Style(s.Width(sideWidth), s.NoShrink(true), s.Gap(titleBarGap), s.Align(s.Center)).Children(func() {
 				for _, fn := range before {
-					fn(c)
+					fn()
 				}
-				titleBarButton(c.Key("minimize"), "最小化", lucide.Minus, false, window.Minimize)
-				titleBarButton(c.Key("maximize"), maximizeLabel, maximizeIcon, false, window.ToggleMaximize).MaximizeButton()
-				titleBarButton(c.Key("close"), "关闭窗口", lucide.X, false, window.Close)
+
+				titleBarButton("最小化", lucide.Minus, window.Minimize)
+
+				titleBarButton(maximizeLabel, maximizeIcon, window.ToggleMaximize).MaximizeButton()
+
+				titleBarButton("关闭窗口", lucide.X, window.Close)
 			})
 		})
 }
 
-func historyButton(c *ui.Context, label string, icon Icon, enabled bool, action func()) {
-	titleBarButton(c, label, icon, !enabled, action)
+func historyButton(label string, icon Icon, enabled func() bool, action func()) {
+	titleBarButton(label, icon, action).Disabled(func() bool { return !enabled() })
 }
 
 type Icon = func() *ui.SVG
 
-func titleBarButton(c *ui.Context, label string, icon Icon, disabled bool, action func()) ui.Element {
-	button := ui.ButtonBase(c).Size(titleBarButtonSize, titleBarButtonSize).Radius(6).
-		Center().Label(label).Tooltip(label).Disabled(disabled)
-	switch {
-	case disabled:
-		button.Opacity(.4)
-	case button.Pressed():
-		button.Background(c.Theme().SurfacePressed)
-	case button.Hovered():
-		button.Background(c.Theme().SurfaceHover)
-	}
+func titleBarButton(label string, icon Icon, action func()) ui.Element {
+	button := ui.ButtonBase().Style(s.Width(titleBarButtonSize), s.Height(titleBarButtonSize), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).Label(label).Tooltip(label)
+
+	button.Style(s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
+	button.Style(s.Disabled(s.Opacity(.4)))
 	button.Children(func() {
-		components.Icon(c, icon).Size(14, 14)
+		ui.Icon(icon).Style(s.Width(14), s.Height(14))
 	})
 
 	return button.OnClick(action)

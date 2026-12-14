@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/jmoiron/sqlx"
 	"github.com/kamiertop/ktm/component"
@@ -181,12 +182,12 @@ func TestScanAndDisplaySongs(t *testing.T) {
 	}
 	app.scanDone = nil
 	app.router.Push(routeArtists)
-	artists := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			component.TitleBar(c, testTitleBarWindow{}, app.router, nil)
-			app.router.View(c, func(r *ui.Route) { app.route(c, r) })
+	artists := ui.NewTester(app.reactive(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			component.TitleBar(testTitleBarWindow{}, app.router, nil)
+			app.router.View(func(r *ui.Route) { app.route(r) })
 		})
-	}, 800, 500)
+	}), 800, 500)
 	if len(app.artists) != 1 || !artists.HasText("Example Artist") ||
 		artists.HasText("共 1 位") || artists.HasText("2 首") {
 		t.Fatalf("artist overview should show one grouped artist without the old headings: %q", artists.Texts())
@@ -219,7 +220,7 @@ func TestScanAndDisplaySongs(t *testing.T) {
 	if err := artists.Click("前进"); err != nil || !artists.HasText("试听") {
 		t.Fatalf("could not navigate forward to the artist detail: %v", err)
 	}
-	home.Frame()
+	home = ui.NewTester(app.pageHome, 800, 500)
 	home.Click("歌曲库")
 	if app.router.Path() != routeSongs {
 		t.Fatal("the home library shortcut did not open the songs page")
@@ -246,7 +247,7 @@ func TestScanAndDisplaySongs(t *testing.T) {
 	if err := artists.Click("返回"); err != nil || app.router.Location() != routeAlbums {
 		t.Fatalf("could not navigate back to the album grid: %v", err)
 	}
-	tester := ui.NewTester(app.pageSongs, 800, 500)
+	tester := ui.NewTester(app.reactive(app.pageSongs), 800, 500)
 	for _, label := range []string{"共 2 首", "试听", "演出", "播放全部"} {
 		if !tester.HasText(label) {
 			t.Errorf("songs page does not show %q", label)
@@ -272,6 +273,7 @@ func TestScanAndDisplaySongs(t *testing.T) {
 		t.Fatal("songs toolbar still offers a scan")
 	}
 	app.songs = nil
+	app.refresh()
 	tester.Frame()
 	if tester.HasText("扫描曲库") || tester.HasText("播放全部") {
 		t.Fatal("songs empty state offers scanning or playback")

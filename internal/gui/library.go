@@ -12,17 +12,16 @@ import (
 	"github.com/kamiertop/ktm/internal/db"
 	"github.com/kamiertop/ktm/internal/library"
 	"github.com/kamiertop/ktm/internal/sound"
-	"github.com/oneo-me/onevra/source/components"
 )
 
 func (a *App) canScanLibrary() bool {
 	return a.scanDone == nil && !a.choosingMusicDirs && (len(a.cfg.MusicDirs) > 0 || len(a.songs) > 0)
 }
 
-func (a *App) addMusicDirButton(c *ui.Context, label string, variant components.ButtonVariant) ui.Element {
-	return components.Button(c, label, variant).
+func (a *App) addMusicDirButton(label string, button func(string) ui.Element) ui.Element {
+	return button(label).
 		Disabled(a.choosingMusicDirs || a.scanDone != nil).
-		OnClick(a.chooseMusicDirs)
+		OnClick(a.action(a.chooseMusicDirs))
 }
 
 func (a *App) chooseMusicDirs() {
@@ -154,12 +153,12 @@ func (a *App) updateLibrary(loadPaths func() ([]string, error)) {
 	}()
 }
 
-func (a *App) scanLibraryButton(c *ui.Context) {
+func (a *App) scanLibraryButton() {
 	label := "扫描曲库"
 	if a.scanDone != nil {
 		label = "正在扫描…"
 	}
-	components.Button(c, label, components.ButtonSecondary).
+	ui.Button(label).
 		Disabled(!a.canScanLibrary()).
-		OnClick(a.startLibraryScan)
+		OnClick(a.action(a.startLibraryScan))
 }

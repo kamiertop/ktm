@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/jmoiron/sqlx"
 	"github.com/kamiertop/ktm/component"
@@ -25,10 +26,10 @@ func TestSongActionsSaveFavoritesAndPlaylists(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &App{cfg: config.Default(), db: store, favorites: favorites, playlists: playlists, songs: []string{"first.mp3"}}
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.pageSongs(c)
-		a.playlistDialogView(c)
-	}, 760, 550)
+	tester := ui.NewTester(a.reactive(func() {
+		a.pageSongs()
+		a.playlistDialogView()
+	}), 760, 550)
 	click := func(label string) {
 		t.Helper()
 		if err := tester.Click(label); err != nil {
@@ -47,6 +48,7 @@ func TestSongActionsSaveFavoritesAndPlaylists(t *testing.T) {
 		t.Fatalf("creating a playlist did not save the song: %+v, %s", a.playlists, a.playlistError)
 	}
 	a.songs = []string{"second.mp3"}
+	a.refresh()
 	tester.Frame()
 	click("添加到歌单")
 	click("通勤")
@@ -62,17 +64,17 @@ func TestSongActionsSaveFavoritesAndPlaylists(t *testing.T) {
 	a.router = ui.NewRouter(routeSongs)
 	a.songs = []string{"first.mp3", "second.mp3", "third.mp3"}
 	a.playlistsExpanded = false
-	tester = ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			a.sidebar(c)
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				component.TitleBar(c, testTitleBarWindow{}, a.router, nil)
-				a.router.View(c, func(r *ui.Route) { a.route(c, r) })
+	tester = ui.NewTester(a.reactive(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.sidebar()
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				component.TitleBar(testTitleBarWindow{}, a.router, nil)
+				a.router.View(func(r *ui.Route) { a.route(r) })
 			})
 		})
-		a.playlistDialogView(c)
-		a.playlistDeleteView(c)
-	}, 900, 600)
+		a.playlistDialogView()
+		a.playlistDeleteView()
+	}), 900, 600)
 	click("喜欢")
 	if !tester.HasText("first") || tester.HasText("second") || !tester.HasText("播放全部") {
 		t.Fatalf("favorites should show only liked tracks: %q", tester.Texts())
@@ -110,6 +112,7 @@ func TestSongActionsSaveFavoritesAndPlaylists(t *testing.T) {
 	}
 	click("重命名歌单")
 	a.playlistName = "夜间通勤"
+	a.refresh()
 	tester.Frame()
 	click("保存名称")
 	favorites, playlists, err = store.Collections()

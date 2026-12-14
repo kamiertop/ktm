@@ -3,6 +3,7 @@ package gui
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kamiertop/ktm/internal/config"
@@ -15,14 +16,14 @@ type themeHarness struct {
 	app *App
 }
 
-func (h *themeHarness) view(c *ui.Context) {
+func (h *themeHarness) view() {
 	// 与真实标题栏一致：触发器靠右，窗口按钮位置放占位
-	ui.Row(c).FillWidth().Padding(0, 6, 0, 0).Children(func() {
-		ui.Box(c).Grow(1)
-		h.app.themeSwitch(c)
-		ui.Box(c).Size(32, 32)
-		ui.Box(c).Size(32, 32)
-		ui.Box(c).Size(32, 32)
+	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 6, 0, 0)).Children(func() {
+		ui.Box().Style(s.Grow(1))
+		h.app.themeSwitch()
+		ui.Box().Style(s.Width(32), s.Height(32))
+		ui.Box().Style(s.Width(32), s.Height(32))
+		ui.Box().Style(s.Width(32), s.Height(32))
 	})
 }
 
@@ -32,7 +33,7 @@ func newThemeHarness() *themeHarness {
 
 func TestThemeSwitchPopoverFlow(t *testing.T) {
 	h := newThemeHarness()
-	tester := ui.NewTester(h.view, 400, 600)
+	tester := ui.NewTester(h.app.reactive(h.view), 400, 600)
 
 	// 空闲帧：弹层关闭，不改配置
 	tester.Advance(0)
@@ -45,9 +46,10 @@ func TestThemeSwitchPopoverFlow(t *testing.T) {
 		t.Fatal("trigger not found")
 	}
 	cx, cy := trigger.X+trigger.W/2, trigger.Y+trigger.H/2
+	idleBg := tester.Image().At(int(trigger.X+3), int(trigger.Y+3))
 
 	// 打开弹层：只切换 open，不改配置
-	tester.ClickAt(cx, cy)
+	tester.ClickAt(ui.Point{X: cx, Y: cy})
 	if !tester.HasText("深色模式") || !tester.HasText("樱花粉") {
 		t.Fatalf("popup did not open")
 	}
@@ -65,14 +67,14 @@ func TestThemeSwitchPopoverFlow(t *testing.T) {
 	}
 
 	// 再打开，选主题色
-	tester.ClickAt(cx, cy)
+	tester.ClickAt(ui.Point{X: cx, Y: cy})
 	tester.Click("樱花粉")
 	if h.app.cfg.Accent != "pink" || h.app.cfg.Theme != "dark" {
 		t.Fatalf("accent=%q theme=%q", h.app.cfg.Accent, h.app.cfg.Theme)
 	}
 
 	// 点击弹层外应关闭（弹层在右上角向下展开，点左下角空白处）
-	tester.ClickAt(cx, cy)
+	tester.ClickAt(ui.Point{X: cx, Y: cy})
 	if !tester.HasText("樱花粉") {
 		t.Fatal("popup should reopen")
 	}
@@ -82,18 +84,33 @@ func TestThemeSwitchPopoverFlow(t *testing.T) {
 			t.Fatalf("popup unexpectedly at x=%v", r.X)
 		}
 	}
-	tester.ClickAt(20, 580)
+	tester.ClickAt(ui.Point{X: 20, Y: 580})
 	if tester.HasText("樱花粉") {
 		t.Fatal("clicking outside should close the popup")
 	}
+	if tester.Image().At(int(trigger.X+3), int(trigger.Y+3)) != idleBg {
+		t.Fatal("dismissing the theme popup left the trigger highlighted")
+	}
 	if h.app.cfg.Accent != "pink" || h.app.cfg.Theme != "dark" {
 		t.Fatalf("dismiss should not change config: accent=%q theme=%q", h.app.cfg.Accent, h.app.cfg.Theme)
+	}
+	if writes := tester.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("signal writes during construction: %v", writes)
+	}
+	if reads := tester.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if effects := tester.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
+	}
+	if memos := tester.DisposedMemos(); len(memos) > 0 {
+		t.Errorf("disposed memo reads: %v", memos)
 	}
 }
 
 func TestAccentPresetsComplete(t *testing.T) {
 	for _, p := range style.AccentPresets() {
-		if p.ID == "" || p.Label == "" || p.Color == (ui.Color{}) || p.Dark == (ui.Color{}) {
+		if p.ID == "" || p.Label == "" || p.Color == (s.Color{}) || p.Dark == (s.Color{}) {
 			t.Errorf("preset %+v incomplete", p)
 		}
 	}
@@ -103,7 +120,7 @@ func TestAccentPresetsComplete(t *testing.T) {
 }
 
 func TestAccentApplyContrast(t *testing.T) {
-	black, white := ui.Hex("#18181b"), ui.Hex("#ffffff")
+	black, white := s.Hex("#18181b"), s.Hex("#ffffff")
 
 	// 浅色模式：蓝底白字是品牌惯例，保持白；柠檬黄这类亮色用深色字
 	light := ui.LightTheme()
@@ -142,7 +159,7 @@ func TestLightStyleDisabledInDark(t *testing.T) {
 	h.app.cfg.LightStyle = "standard"
 	h.app.themeOpen = true
 
-	tester := ui.NewTester(h.view, 400, 700)
+	tester := ui.NewTester(h.app.reactive(h.view), 400, 700)
 	tester.Advance(0)
 	if !tester.HasText("柔和浅色") {
 		t.Fatal("popup should be open")
@@ -162,7 +179,7 @@ func TestLightStyleDisabledInDark(t *testing.T) {
 	}
 	// 弹层随选择关闭，重新打开后选柔和浅色
 	trigger, _ := tester.Find("主题")
-	tester.ClickAt(trigger.X+trigger.W/2, trigger.Y+trigger.H/2)
+	tester.ClickAt(ui.Point{X: trigger.X + trigger.W/2, Y: trigger.Y + trigger.H/2})
 	if !tester.HasText("柔和浅色") {
 		t.Fatal("popup should reopen")
 	}

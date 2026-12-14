@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kamiertop/ktm/assets"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/kamiertop/ktm/assets/lucide"
 )
 
 const (
@@ -71,9 +71,12 @@ func (a *App) refreshHomeTracks(advance bool) {
 				loaded[i].coverLoaded = true
 			}
 		}
-		a.post(func() {
+		a.window.Update(func() {
 			if ctx.Err() == nil {
 				a.homeTracks = loaded
+				if a.homeCovers != nil {
+					a.homeCovers.Set(a.homeSlide)
+				}
 			}
 		})
 	}()
@@ -103,104 +106,98 @@ var coverLayouts = [homeTrackCount][]coverPlacement{
 	{{6, 12, 47, 76, -4, 4}, {55, 11, 26, 47, 6, 1}, {79, 26, 16, 52, 12, 2}, {55, 60, 26, 30, -6, 3}},
 }
 
-var homeSlideTransition = ui.ElementTransition{
-	Duration: 620 * time.Millisecond,
-	Ease:     ui.EaseInOut,
-	Enter:    &ui.Motion{XPercent: 100, Opacity: 1},
-	Exit:     &ui.Motion{XPercent: -100, Opacity: 1},
-}
+var homeSlideTransition = ui.Animation{Duration: 620 * time.Millisecond, Ease: ui.EaseInOut}
 
-func (a *App) homeCoverCollage(c *ui.Context) {
-	width, _ := c.Size()
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Text(c, "随便听听").FontSize(22).FontWeight(700)
-		stage := ui.Box(c.Key("home-cover-collage")).FillWidth().Height(min(500, max(300, width*0.39))).
-			Radius(24).Clip().Gradient(ui.Hex("#171329"), ui.Hex("#0E1528"), 122)
-		next := ui.Local(stage, "next-slide", func() time.Time { return time.Time{} })
-		keyboardFocus := false
+func (a *App) homeCoverCollage() {
+	c := ui.Current()
+
+	if a.homeCovers == nil {
+		a.homeCovers = ui.NewSignal(uint64(0))
+	}
+	width := func() float32 { return c.Size().Get().Width }
+	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		ui.Text("随便听听").Style(s.FontSize(22), s.FontWeight(700))
+
+		stage := ui.Box().Key("home-cover-collage").Style(s.Width(s.Fill), s.Height(func() float32 { return min(500, max(300, width()*0.39)) }), s.Radius(24), s.Overflow(s.Clip), ui.GradientFill(ui.LinearGradient{From: s.Hex("#171329"), To: s.Hex("#0E1528"), Angle: 122}))
+
+		slide := ui.NewSignal(a.homeSlide)
+		paused := ui.NewSignal(false)
+		hovered := ui.NewSignal(false)
+		stage.OnHover(hovered.Set)
+		pauseOnKeyboardFocus := func(el ui.Element) {
+			el.OnFocus(func(in bool) { paused.Set(in && el.FocusVisible()) })
+		}
+		advance := func() { a.refreshHomeTracks(true); slide.Set(a.homeSlide) }
 		stage.Children(func() {
-			background := ui.ButtonBase(c.Key("next-home-slide")).Absolute().Left(0).Top(0).Fill().Radius(24).
-				RadialGradient(ui.RadialGradient{
-					Center: ui.Point{X: .65, Y: .53},
-					Stops:  []ui.GradientStop{{Color: ui.Hex("#483366"), At: 0}, {Color: ui.Transparent, At: 1}},
-				}).Label("下一组歌曲").Disabled(len(a.songs) < 2)
+			background := ui.ButtonBase().Key("next-home-slide").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.Radius(24), ui.GradientFill(ui.RadialGradient{
+				Center: ui.Point{X: .65, Y: .53},
+				Stops:  []ui.GradientStop{{Color: s.Hex("#483366"), At: 0}, {Color: s.Transparent, At: 1}},
+			})).Label("下一组歌曲").Disabled(len(a.songs) < 2)
 			if len(a.songs) > 1 {
-				background.Cursor(ui.CursorPointer).OnClick(func() {
-					*next = time.Time{}
-					a.refreshHomeTracks(true)
-				})
-				keyboardFocus = background.FocusVisible()
+				background.Style(s.Cursor(s.CursorPointer)).OnClick(advance)
+				pauseOnKeyboardFocus(background)
 			}
-			ui.Box(c.Key(a.homeSlide)).Absolute().Left(0).Top(0).Fill().PassThrough().Transition(homeSlideTransition).Children(func() {
-				for i, track := range a.homeTracks {
-					card := a.homeCoverCard(c, track, coverLayouts[len(a.homeTracks)-1][i], i)
-					if card.FocusVisible() {
-						keyboardFocus = true
+
+			ui.DynamicOn(slide.Get, func(id uint64) {
+				// 进出场样式只接受常量，每次切换时取一次窗口宽度。
+				distance := ui.Untrack(width)
+				ui.Box().Key(id).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.Enter(s.X(distance)), s.Exit(s.X(-distance)), ui.Animate(&ui.Transition{Animation: homeSlideTransition})).PassThrough(true).Children(func() {
+					for i, track := range a.homeTracks {
+						pauseOnKeyboardFocus(a.homeCoverCard(track, coverLayouts[len(a.homeTracks)-1][i], i))
 					}
-				}
+				})
 			})
 		})
-		a.scheduleHomeSlide(c, stage, next, keyboardFocus)
+		visible := stage.InView(ui.InViewOptions{})
+		ui.Effect(func() {
+			slide.Get()
+			if len(a.songs) > 1 && !paused.Get() && !hovered.Get() && visible.Get() && c.WindowActive().Get() && !c.WindowHidden().Get() && !a.opening {
+				ui.OnCleanup(c.After(homeSlideDelay, advance))
+			}
+		})
 	})
 }
 
-func (a *App) scheduleHomeSlide(c *ui.Context, stage ui.Element, next *time.Time, keyboardFocus bool) {
-	hovered := stage.Hovered()
-	if len(a.songs) < 2 || !stage.InView() || !c.WindowActive() || c.WindowHidden() || hovered || keyboardFocus || a.opening {
-		*next = time.Time{}
-		return
-	}
-	now := c.Now()
-	if next.IsZero() {
-		*next = now.Add(homeSlideDelay)
-	} else if !now.Before(*next) {
-		a.refreshHomeTracks(true)
-		*next = now.Add(homeSlideDelay)
-		c.Invalidate()
-	}
-	c.After(next.Sub(now))
-}
-
-func (a *App) homeCoverCard(c *ui.Context, track homeTrack, pos coverPlacement, index int) ui.Element {
+func (a *App) homeCoverCard(track homeTrack, pos coverPlacement, index int) ui.Element {
 	title := songTitle(track.path)
-	cover := track.cover
-	if cover == nil {
-		if defaults := fallbackCovers(); len(defaults) > 0 {
-			cover = defaults[index%len(defaults)]
-		}
-	}
-	card := ui.ButtonBase(c.Key(track.path)).Absolute().
-		LeftPercent(pos.left).TopPercent(pos.top).WidthPercent(pos.width).HeightPercent(pos.height).
-		ZIndex(pos.layer).Radius(16).Clip().Background(ui.Hex("#27213D")).
-		Border(1, ui.RGBA(255, 255, 255, .26)).Shadow(0, 12, 24, 0, ui.RGBA(0, 0, 0, .5)).
+	slide := a.homeSlide
+	card := ui.ButtonBase().Key(track.path).Style(s.Position(s.Absolute), s.Left(s.Percent(pos.left)), s.Top(s.Percent(pos.top)), s.Width(s.Percent(pos.width)), s.Height(s.Percent(pos.height)), s.ZIndex(pos.layer), s.Radius(16), s.Overflow(s.Clip), s.Background(s.Hex("#27213D")), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, .26)), s.Shadow(s.BoxShadow{X: 0, Y: 12, Blur: 24, Spread: 0, Color: s.RGBA(0, 0, 0, .5)})).
 		Label(title).Tooltip(title)
 	angle := pos.angle
-	if card.Hovered() {
-		angle *= .45
-	}
-	card.Rotate(card.Animate("rotation", angle, 160*time.Millisecond))
+
+	card.Style(s.Rotate(angle), s.Hover(s.Rotate(angle*.45)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Pose: true}))
 	card.Children(func() {
-		white := ui.Hex("#FFFFFF")
-		if cover != nil {
-			ui.Image(c, cover).Absolute().Left(0).Top(0).Fill().Fit(ui.Cover)
-		}
-		ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
-			LinearGradient(ui.LinearGradient{
-				From: ui.Transparent, To: ui.RGBA(0, 0, 0, .9), Angle: 180, Start: .38, End: 1,
-			})
-		ui.Box(c).Absolute().Top(9).Right(9).Size(26, 26).Radius(13).
-			Background(ui.RGBA(0, 0, 0, .48)).Border(1, white.Alpha(.24)).Center().Children(func() {
-			components.Icon(c, lucide.Play).Size(13, 13).TextColor(white)
+		white := s.Hex("#FFFFFF")
+		ui.Dynamic(func() {
+			cover := track.cover
+			if a.homeCovers.Get() == slide && index < len(a.homeTracks) {
+				cover = a.homeTracks[index].cover
+			}
+			if cover == nil {
+				if defaults := fallbackCovers(); len(defaults) > 0 {
+					cover = defaults[index%len(defaults)]
+				}
+			}
+
+			if cover != nil {
+				ui.Image(cover).Fit(ui.Cover).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill))
+			}
+		})
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), ui.GradientFill(ui.LinearGradient{
+			From: s.Transparent, To: s.RGBA(0, 0, 0, .9), Angle: 180, Start: .38, End: 1,
+		}))
+
+		ui.Box().Style(s.Position(s.Absolute), s.Top(9), s.Right(9), s.Width(26), s.Height(26), s.Radius(13), s.Background(s.RGBA(0, 0, 0, .48)), s.BorderWidth(1), s.BorderColor(white.Alpha(.24)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Icon(lucide.Play).Style(s.Width(13), s.Height(13)).Style(s.TextColor(white))
 		})
 		size := float32(14)
 		if index == 0 {
 			size = 23
 		}
-		caption := ui.Text(c, title).Absolute().Left(10).Right(10).Bottom(10).
-			SingleLine().FontSize(size).FontWeight(730).TextColor(white)
+		caption := ui.Text(title).Style(s.Position(s.Absolute), s.Left(10), s.Right(10), s.Bottom(10), s.SingleLine(true), s.FontSize(size), s.FontWeight(730), s.TextColor(white))
 		if len(a.homeTracks) == 4 && index == 2 {
-			caption.TextAlign(ui.End)
+			caption.Style(s.TextAlign(s.End))
 		}
 	})
-	return card.OnClick(func() { a.playFromSource(track.path, nil) })
+	return card.OnClick(func() { defer a.refresh(); a.playFromSource(track.path, nil) })
 }

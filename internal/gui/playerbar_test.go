@@ -6,10 +6,11 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kamiertop/ktm/assets/lucide"
 	"github.com/kamiertop/ktm/internal/config"
 	"github.com/kamiertop/ktm/internal/sound"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
 func TestPlayerBarDoesNotFlashWhileChangingTracks(t *testing.T) {
@@ -20,16 +21,18 @@ func TestPlayerBarDoesNotFlashWhileChangingTracks(t *testing.T) {
 		position: 30 * time.Second, duration: time.Minute,
 		nextProgress: time.Now().Add(time.Hour),
 	}
-	tester := ui.NewTesterWith(a.playerBar, 650, playerBarHeight, ui.TesterOptions{
+	tester := ui.NewTesterWith(a.reactive(a.playerBar), 650, playerBarHeight, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
 	before := slices.Clone(tester.Image().Pix)
 	a.opening = true
+	a.refresh()
 	tester.Frame()
 	if !slices.Equal(before, tester.Image().Pix) {
 		t.Fatal("the player bar changed appearance while opening a track")
 	}
 	a.finishPlayback()
+	a.refresh()
 	tester.Frame()
 	if !slices.Equal(before, tester.Image().Pix) {
 		t.Fatal("the old track disappeared before the next one was ready")
@@ -39,22 +42,22 @@ func TestPlayerBarDoesNotFlashWhileChangingTracks(t *testing.T) {
 func TestPlayerButtonSpaceShowsPressAndClicksOnRelease(t *testing.T) {
 	a := &App{}
 	clicks := 0
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.playerButton(c, "play", lucide.Play, "播放", playerPrimary, false, func() { clicks++ })
+	tester := ui.NewTester(func() {
+		a.playerButton("play", lucide.Play, "播放", playerPrimary, false, func() { clicks++ })
 	}, 100, 60)
-	tester.Key(0, ui.KeyTab)
 	button, ok := tester.Find("播放")
+	tester.Key(0, ui.KeyTab)
 	if !ok || !tester.Focused("播放") {
 		t.Fatal("Tab should focus the play button")
 	}
 	x, y := int(button.X)+8, int(button.Y+button.H/2)
 	before := tester.Image().At(x, y)
-	tester.KeyDown(ui.KeySpace)
+	tester.KeyPress(0, ui.KeySpace)
 	tester.KeyRepeat(0, ui.KeySpace)
 	if clicks != 0 || tester.Image().At(x, y) == before {
-		t.Fatal("holding Space should show the pressed color without clicking")
+		t.Fatalf("holding Space should show the pressed color without clicking: %v %v %v %v", button, clicks, before, tester.Image().At(x, y))
 	}
-	tester.KeyUp(ui.KeySpace)
+	tester.KeyRelease(0, ui.KeySpace)
 	if clicks != 1 || tester.Image().At(x, y) != before {
 		t.Fatal("releasing Space should click once and restore the button color")
 	}
@@ -63,8 +66,8 @@ func TestPlayerButtonSpaceShowsPressAndClicksOnRelease(t *testing.T) {
 func TestPlayerProgressSeeksOnRelease(t *testing.T) {
 	var seeks []time.Duration
 	position := 10 * time.Second
-	tester := ui.NewTester(func(c *ui.Context) {
-		playerProgress(c, position, time.Minute, true, func(to time.Duration) {
+	tester := ui.NewTester(func() {
+		playerProgress(position, time.Minute, true, func(to time.Duration) {
 			seeks = append(seeks, to)
 			position = to
 		})
@@ -74,12 +77,12 @@ func TestPlayerProgressSeeksOnRelease(t *testing.T) {
 		t.Fatal("missing progress slider")
 	}
 	y := slider.Y + slider.H/2
-	tester.Press(slider.X+slider.W*.25, y)
-	tester.Move(slider.X+slider.W*.75, y)
+	tester.Press(ui.Point{X: slider.X + slider.W*.25, Y: y}, 0)
+	tester.MoveTo(ui.Point{X: slider.X + slider.W*.75, Y: y})
 	if len(seeks) != 0 {
 		t.Fatal("progress drag sought before release")
 	}
-	tester.Release(slider.X+slider.W*.75, y)
+	tester.Release(ui.Point{X: slider.X + slider.W*.75, Y: y})
 	if len(seeks) != 1 || seeks[0] < 42*time.Second || seeks[0] > 48*time.Second {
 		t.Fatalf("seeks = %v, want one seek at roughly 45 seconds", seeks)
 	}
@@ -126,31 +129,53 @@ func TestPlayerQueueShowsUpcomingTracks(t *testing.T) {
 		track:          "now.mp3", trackTitle: "当前曲目",
 		upNext: []string{"manual.mp3"},
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.Spacer(c)
-			a.playerBar(c)
+	tester := ui.NewTester(a.reactive(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Spacer()
+			a.playerBar()
 		})
-	}, 540, 600)
+	}), 540, 600)
+	button, hasButton := tester.Find("播放列表")
+	idleBg := tester.Image().At(int(button.X+6), int(button.Y+button.H/2))
 	if err := tester.Click("播放列表"); err != nil {
 		t.Fatal(err)
 	}
+	tester.MoveTo(ui.Point{X: 1, Y: 1})
+	if tester.Image().At(int(button.X+6), int(button.Y+button.H/2)) == idleBg {
+		t.Fatal("opening the playback list did not highlight the trigger button")
+	}
 	manual, hasManual := tester.Find("manual")
 	later, hasLater := tester.Find("later")
-	button, hasButton := tester.Find("播放列表")
+
 	if !hasManual || !hasLater || !hasButton || manual.Y >= later.Y || later.Y >= button.Y ||
 		!tester.HasText("当前歌曲") || tester.HasText("outside") || tester.HasText("previous") {
-		t.Fatalf("unexpected queue panel: %q", tester.Texts())
+		t.Fatalf("unexpected queue panel: %q %v %v %v", tester.Texts(), manual, later, button)
 	}
 	tester.Key(0, ui.KeyEscape)
 	if a.playQueueOpen || tester.HasText("接下来播放") {
 		t.Fatal("Escape did not dismiss the playback list")
 	}
+	if tester.Image().At(int(button.X+6), int(button.Y+button.H/2)) != idleBg {
+		t.Fatal("dismissing the playback list left the trigger button highlighted")
+	}
 	a.track = ""
 	a.upNext, a.playbackSource, a.songs = nil, nil, nil
+	a.refresh()
 	tester.Frame()
 	if err := tester.Click("播放列表"); err != nil || !tester.HasText("暂无待播放歌曲") {
 		t.Fatalf("missing empty playback list: %v", err)
+	}
+	if writes := tester.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("signal writes during construction: %v", writes)
+	}
+	if reads := tester.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if effects := tester.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
+	}
+	if memos := tester.DisposedMemos(); len(memos) > 0 {
+		t.Errorf("disposed memo reads: %v", memos)
 	}
 }
 
@@ -210,18 +235,19 @@ func TestPlayerModeButtonsUseTheCurrentQueue(t *testing.T) {
 	t.Cleanup(func() { _ = dir.Set(previousDir) })
 
 	a := &App{cfg: config.Default()}
-	tester := ui.NewTester(a.playerControls, 260, 55)
+	tester := ui.NewTester(a.reactive(a.playerControls), 260, 55)
 	button, ok := tester.Find("随机播放")
 	if !ok {
 		t.Fatal("missing shuffle button")
 	}
-	tester.ClickAt(button.X+button.W/2, button.Y+button.H/2)
+	tester.ClickAt(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
 	if a.cfg.PlayMode != "sequence" {
 		t.Fatal("shuffle should be disabled when the queue is empty")
 	}
 
 	a.songs = []string{"a", "b", "c", "d"}
 	a.track = "b"
+	a.refresh()
 	tester.Frame()
 	if err := tester.Click("随机播放"); err != nil {
 		t.Fatal(err)

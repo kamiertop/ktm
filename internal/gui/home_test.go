@@ -20,13 +20,13 @@ func TestHomeCollageAdvancesAndPausesOnHover(t *testing.T) {
 	tester := ui.NewTesterWith(a.pageHome, 600, 440, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
+	tester.SetWindowActive(false)
 	tester.SetWindowActive(true)
-	tester.Frame()
-	tester.Advance(homeSlideDelay - time.Millisecond)
+	tester.Advance(homeSlideDelay - 50*time.Millisecond)
 	if a.homeSlide != 1 {
 		t.Fatal("collage advanced before the full interval")
 	}
-	tester.Advance(time.Millisecond)
+	tester.Advance(50 * time.Millisecond)
 	if a.homeSlide != 2 {
 		t.Fatalf("collage advanced to slide %d, want 2", a.homeSlide)
 	}
@@ -40,12 +40,12 @@ func TestHomeCollageAdvancesAndPausesOnHover(t *testing.T) {
 	if !ok {
 		t.Fatal("could not find the lead cover")
 	}
-	tester.Move(card.X+card.W/2, card.Y+card.H/2)
+	tester.MoveTo(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 	tester.Advance(2 * homeSlideDelay)
 	if a.homeSlide != 2 {
 		t.Fatal("collage advanced while a cover was hovered")
 	}
-	tester.Move(1, 1)
+	tester.MoveTo(ui.Point{X: 1, Y: 1})
 	tester.Advance(homeSlideDelay)
 	if a.homeSlide != 3 {
 		t.Fatalf("collage reached slide %d after leaving the covers, want 3", a.homeSlide)
@@ -71,16 +71,23 @@ func TestHomeCollageBackgroundClickAdvances(t *testing.T) {
 	if !ok {
 		t.Fatal("missing carousel background button")
 	}
-	tester.ClickAt(background.X+16, background.Y+16)
+	tester.ClickAt(ui.Point{X: background.X + 16, Y: background.Y + 16})
 	if a.homeSlide != 2 {
 		t.Fatal("clicking an empty part of the background did not advance")
+	}
+	tester.MoveTo(ui.Point{X: 1, Y: 1})
+	tester.SetWindowActive(false)
+	tester.SetWindowActive(true)
+	tester.Advance(homeSlideDelay)
+	if a.homeSlide != 3 {
+		t.Fatalf("carousel stayed paused after a pointer click on the background: slide=%d", a.homeSlide)
 	}
 	lead := songTitle(a.homeTracks[0].path)
 	a.quitting = true // Keep the click from opening the native audio backend.
 	if err := tester.Click(lead); err != nil {
 		t.Fatal(err)
 	}
-	if a.homeSlide != 2 {
+	if a.homeSlide != 3 {
 		t.Fatal("clicking a cover also advanced the carousel")
 	}
 }

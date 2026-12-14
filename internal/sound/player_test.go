@@ -23,7 +23,6 @@ func TestDesktopDevices(t *testing.T) {
 	for _, d := range devices {
 		t.Run(d.Name, func(t *testing.T) { verifyPlayback(t, silentWave(t), d.ID, false) })
 	}
-	t.Run("offline output", testOfflineOutput)
 }
 
 func TestPlaybackWithoutHardware(t *testing.T) {

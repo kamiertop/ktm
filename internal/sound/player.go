@@ -3,6 +3,7 @@ package sound
 
 import (
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -64,15 +65,22 @@ func openAt(path, device string, volume float32, position time.Duration, silent 
 		done: make(chan struct{}), events: make(chan Event, 8),
 		duration: framesTime(d.Len(), d.SampleRate()), tags: ReadTags(path),
 	}
+	rate, channels := d.SampleRate(), min(d.Channels(), 2)
+	var output sampleOutput
 	if silent {
-		p.playback = newPCMPlayback(d, silentOutput{rate: d.SampleRate(), channels: min(d.Channels(), 2)}, frame, p.emit)
-	} else if output, selected := openPlatformOutput(device, d.SampleRate(), min(d.Channels(), 2)); output != nil {
-		p.device = selected
+		output = silentOutput{rate: rate, channels: channels}
+	} else if device != "" && device != "auto" {
+		output = openDeviceOutput(device, rate, channels)
+		if output != nil {
+			p.device = device
+		}
+	}
+	if output != nil {
 		p.playback = newPCMPlayback(d, output, frame, p.emit)
 	} else {
 		p.playback = newNativePlayback(d, p.emit)
 		if frame > 0 {
-			p.Seek(framesTime(frame, d.SampleRate()))
+			p.Seek(framesTime(frame, rate))
 		}
 	}
 	p.Volume(volume)
@@ -99,10 +107,30 @@ func (p *Player) emit(event Event) {
 
 func (p *Player) Watch(fn func(Event)) {
 	go func() {
+		var ticks <-chan time.Time
+		native, _ := p.playback.(*nativePlayback)
+		if native != nil {
+			// MyGo opens the system output asynchronously and keeps playing
+			// against a silent clock when opening it fails.
+			ticker := time.NewTicker(250 * time.Millisecond)
+			defer ticker.Stop()
+			ticks = ticker.C
+		}
 		for {
 			select {
+			case <-ticks:
+				if native.player.Playing() {
+					if err := native.outputError(); err != nil {
+						slog.Error("system audio output unavailable", "error", err)
+						fn(Failed)
+						return
+					}
+				}
 			case event := <-p.events:
 				fn(event)
+				if event == Failed {
+					return
+				}
 			case <-p.done:
 				return
 			}

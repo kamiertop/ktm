@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kamiertop/ktm/assets"
@@ -24,6 +25,8 @@ const appName = "KTM"
 // App 是应用的全部状态。所有字段只在主线程读写：
 // 视图直接访问，其他 goroutine 通过 post 提交修改。
 type App struct {
+	volumeValue             *ui.Signal[float64]
+	revision                *ui.Signal[int]
 	track                   string
 	trackTitle, trackArtist string
 	trackCover              *ui.Bitmap
@@ -53,38 +56,38 @@ type App struct {
 	songs                   []string
 	searchTracks            []searchTrack
 	search                  searchState
-	songList                ui.ListState
-	songGrid                ui.GridState
-	songDetails             *songDetailsCache
-	artists                 []library.Artist
-	albums                  []library.Album
-	albumGrid               ui.GridState
-	groupCovers             *groupCoverCache
-	groupThumbnails         map[db.GroupCoverKey][]byte
-	artistList              ui.ListState
-	artistGrid              ui.GridState
-	favorites               map[string]bool
-	playlists               []db.Playlist
-	playlistsExpanded       bool
-	playlistDialog          bool
-	editingPlaylist         int64
-	deletingPlaylist        int64
-	playlistDeleteDialog    bool
-	playlistName            string
-	playlistSong            string
-	playlistError           string
-	scanContext             context.Context
-	scanDone                chan struct{}
-	scanStatus              string
-	choosingMusicDirs       bool
-	homeTracks              []homeTrack
-	homeSlide               uint64
-	cancelHomeCovers        context.CancelFunc
+
+	songDetails *songDetailsCache
+	artists     []library.Artist
+	albums      []library.Album
+
+	groupCovers     *groupCoverCache
+	groupThumbnails map[db.GroupCoverKey][]byte
+
+	favorites            map[string]bool
+	playlists            []db.Playlist
+	playlistsExpanded    bool
+	playlistDialog       bool
+	editingPlaylist      int64
+	deletingPlaylist     int64
+	playlistDeleteDialog bool
+	playlistName         string
+	playlistSong         string
+	playlistError        string
+	scanContext          context.Context
+	scanDone             chan struct{}
+	scanStatus           string
+	choosingMusicDirs    bool
+	homeCovers           *ui.Signal[uint64]
+	homeTracks           []homeTrack
+	homeSlide            uint64
+	cancelHomeCovers     context.CancelFunc
 
 	// quitting 为 true 表示正在真正退出（区别于最小化到托盘）
 	quitting bool
 	// toast 是待显示的一次性提示
-	toast string
+	toast        string
+	toastVersion *ui.Signal[uint64]
 	// themeOpen 标题栏主题下拉是否展开
 	themeOpen bool
 }
@@ -139,12 +142,12 @@ func Run() (err error) {
 			TitleBarStyle:     mygo.TitleBarHidden,
 			HideWindowButtons: true,
 			Transparent:       true,
-			Content:           ui.View(a.view),
+			Content:           ui.View(a.reactive(a.layout)),
 			StateKey:          "main",
 			URL:               "/",
 		})
-		a.window.OnMaximize(a.window.Invalidate)
-		a.window.OnUnmaximize(a.window.Invalidate)
+		a.window.OnMaximize(a.refresh)
+		a.window.OnUnmaximize(a.refresh)
 		a.window.OnClose(a.onClose)
 
 		// GNOME(Wayland)依赖 .desktop 文件中的图标来显示窗口图标
@@ -218,13 +221,17 @@ func (a *App) post(fn func()) {
 	}
 	a.window.Update(func() {
 		fn()
-		a.window.Invalidate()
+
+		a.refresh()
 	})
 }
 
-// notify 显示一条提示。
+// notify 在挂载前保留待显示的提示，挂载后即使文案相同也触发通知。
 func (a *App) notify(msg string) {
 	a.toast = msg
+	if a.toastVersion != nil {
+		a.toastVersion.Set(a.toastVersion.Peek() + 1)
+	}
 }
 
 // saveCfg 持久化配置并处理错误。
@@ -263,8 +270,8 @@ func (a *App) onClose(e *mygo.CloseEvent) {
 // themeFor 由当前帧的基础主题（mygo 已按跟随系统/浅色/深色解析）算出实际使用的主题：
 // 套上用户选的主题色，浅色时再按需叠加柔和风格。
 // 它是纯函数，可以直接单测。
-func (a *App) themeFor(c *ui.Context) *ui.Theme {
-	theme := *c.Theme()
+func (a *App) themeFor(base *ui.Theme) *ui.Theme {
+	theme := *base
 	if p := style.FindAccent(a.cfg.Accent); p != nil {
 		p.Apply(&theme)
 	}
@@ -274,10 +281,60 @@ func (a *App) themeFor(c *ui.Context) *ui.Theme {
 	return &theme
 }
 
-func (a *App) view(c *ui.Context) {
-	a.settingsShortcut(c)
-	c.SetTheme(a.themeFor(c))
-	t := c.Theme()
+// bound 将控件对信号的修改同步回应用状态。
+func bound[T comparable](field *T) *ui.Signal[T] {
+	value := ui.NewSignal(*field)
+	ui.Effect(func() { *field = value.Get() })
+	return value
+}
+
+func (a *App) refresh() {
+	if a.revision != nil {
+		a.revision.Set(a.revision.Peek() + 1)
+	}
+}
+
+func (a *App) action(fn func()) func() { return func() { fn(); a.refresh() } }
+
+// reactive 仅在应用状态、路由或明暗模式变化时重建视图。进度和歌曲详情独立更新。
+func (a *App) reactive(build func()) func() {
+	return func() {
+		a.revision = ui.NewSignal(0)
+		a.volumeValue = ui.NewSignal(float64(a.volume))
+		c := ui.Current()
+		a.toastVersion = ui.NewSignal(uint64(0))
+		ui.Watch(a.toastVersion.Get, func(_, _ uint64) {
+			if a.toast != "" {
+				c.Toast(a.toast)
+				a.toast = ""
+			}
+		})
+		if a.cfg != nil {
+			ui.DynamicOn(func() [2]string {
+				a.revision.Get()
+				return [2]string{a.cfg.Accent, a.cfg.LightStyle}
+			}, func(_ [2]string) {
+				c.SetThemes(a.themeFor(ui.LightTheme()), a.themeFor(ui.DarkTheme()))
+			})
+		}
+		type state struct {
+			Revision int
+			Location string
+			Dark     bool
+		}
+		ui.DynamicOn(func() state {
+			v := state{Revision: a.revision.Get(), Dark: c.Theme().Dark}
+			if a.router != nil {
+				v.Location = a.router.Location()
+			}
+			return v
+		}, func(state) { build() })
+	}
+}
+
+func (a *App) layout() {
+	c := ui.Current()
+	a.settingsShortcut()
 
 	radius := style.RadiusWindow
 	borderWidth := style.BorderAppWidth
@@ -286,83 +343,79 @@ func (a *App) view(c *ui.Context) {
 		borderWidth = 0
 	}
 	c.Root().
-		Background(t.Background).
-		Radius(radius).
-		Clip().
-		Border(borderWidth, t.Border)
+		Style(s.Background(s.Palette.Background), s.Radius(radius), s.Overflow(s.Clip), s.BorderWidth(borderWidth), s.BorderColor(s.Palette.Border))
 
-	ui.Row(c).
-		Fill().
-		AlignItems(ui.Stretch).
+	ui.Row().
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).
 		Children(func() {
 			// 左侧菜单贯穿整个窗口高度
-			a.sidebar(c)
+			a.sidebar()
 
 			// 右侧：标题栏 + 页面 + 底部播放栏
-			ui.Column(c.Key("main")).
-				Grow(1).
-				Shrink(1).
-				MinWidth(0).
+			ui.Column().Key("main").
+				Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).
 				Children(func() {
-					component.TitleBar(c, a.window, a.router, a.searchBar, a.themeSwitch)
+					component.TitleBar(a.window, a.router, a.searchBar, a.themeSwitch)
 
-					ui.Box(c.Key("content")).
-						Grow(1).
-						Shrink(1).
-						MinWidth(0).
+					ui.Box().Key("content").
+						Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).
 						Children(func() {
-							a.router.View(c, func(r *ui.Route) {
-								a.route(c, r)
+							a.router.View(func(r *ui.Route) {
+								a.route(r)
 							})
 						})
 
-					a.playerBar(c)
+					a.playerBar()
 				})
 		})
 
-	if a.toast != "" {
-		c.Toast(a.toast)
-		a.toast = ""
-	}
-	a.playlistDialogView(c)
-	a.playlistDeleteView(c)
+	a.playlistDialogView()
+	a.playlistDeleteView()
 }
 
-func (a *App) settingsShortcut(c *ui.Context) {
-	if !a.playlistDialog && !a.playlistDeleteDialog && c.Shortcut(ui.Ctrl, ui.KeyP) {
+func (a *App) settingsShortcut() {
+	ui.Shortcut(ui.Ctrl, ui.KeyP, func() {
+		if a.playlistDialog || a.playlistDeleteDialog {
+			return
+		}
 		a.search.open = false
 		a.themeOpen = false
 		a.playQueueOpen = false
 		a.router.Push(routeSettings)
-	}
+		a.refresh()
+	})
 }
 
 // route 根据路径分发页面。
-func (a *App) route(c *ui.Context, r *ui.Route) {
+func (a *App) route(r *ui.Route) {
+	// reactive 已订阅完整的 Location，查询参数变化也会重新分发页面。
+	query := func(name string) string {
+		return ui.Untrack(func() string { return r.Query(name) })
+	}
 	switch {
 	case r.Match(routeHome):
 		r.Title("首页")
-		a.pageHome(c)
+		a.pageHome()
 	case r.Match(routeSongs):
 		r.Title("歌曲")
-		a.pageSongs(c)
+		a.pageSongs()
 	case r.Match(routeArtists):
 		r.Title("歌手")
-		a.pageArtists(c, r.Query("artist"))
+		a.pageArtists(query("artist"))
 	case r.Match(routeAlbums):
 		r.Title("专辑")
-		a.pageAlbums(c, r.Query("album"))
+		a.pageAlbums(query("album"))
 	case r.Match(routePlaylists):
 		r.Title("歌单")
-		a.pagePlaylists(c, r.Query("id"))
+		a.pagePlaylists(query("id"))
 	case r.Match(routeFavorites):
 		r.Title("我喜欢")
-		a.pageFavorites(c)
+		a.pageFavorites()
 	case r.Match(routeSettings):
 		r.Title("设置")
-		a.pageSettings(c)
+		a.pageSettings()
 	default:
 		r.Title("首页")
-		a.pageHome(c)
+		a.pageHome()
 	}
 }

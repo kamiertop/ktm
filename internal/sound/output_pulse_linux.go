@@ -61,29 +61,24 @@ type pulseOutput struct {
 	stream uintptr
 }
 
-func openPlatformOutput(device string, rate, channels int) (sampleOutput, string) {
+// openDeviceOutput only handles an explicit Linux device. MyGo owns
+// the system output, including fallback when a saved device is offline.
+func openDeviceOutput(device string, rate, channels int) sampleOutput {
 	api, err := loadPulseOutput()
 	if err != nil {
-		return nil, ""
+		return nil
 	}
-	if device != "auto" && device != "" {
-		var selected *pulseOutput
-		err := usePulseSink(device, func(sink string) error {
-			var err error
-			selected, err = openPulseOutput(api, sink, rate, channels)
-			return err
-		})
-		if err == nil {
-			return selected, device
-		}
-		slog.Debug("open selected PulseAudio stream", "device", device, "error", err)
-	}
-	output, err := openPulseOutput(api, "", rate, channels)
+	var selected *pulseOutput
+	err = usePulseSink(device, func(sink string) error {
+		var err error
+		selected, err = openPulseOutput(api, sink, rate, channels)
+		return err
+	})
 	if err != nil {
-		slog.Debug("open default PulseAudio stream", "error", err)
-		return nil, ""
+		slog.Debug("open selected PulseAudio stream", "error", err)
+		return nil
 	}
-	return output, ""
+	return selected
 }
 
 func openPulseOutput(api *pulseOutputAPI, sink string, rate, channels int) (*pulseOutput, error) {
